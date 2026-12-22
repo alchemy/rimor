@@ -133,7 +133,13 @@ func (m *Model) do(action string) tea.Cmd {
 			return m.query.Run(t)
 		}
 	case "new_tab":
-		m.query.NewTab(m.explorer.Context())
+		ctx := m.explorer.Context()
+		if ctx.conn != nil && ctx.conn.cfg().DAC && m.query.dacTab(ctx.conn) != nil {
+			m.query.NewTab(queryContext{})
+			m.query.notice = mutedStyle.Render("DAC allows one tab at a time: opened a tab without a connection.")
+		} else {
+			m.query.NewTab(ctx)
+		}
 		m.setFocus(focusQuery)
 		m.saveSession()
 	case "open_file":

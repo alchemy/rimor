@@ -134,13 +134,14 @@ func main() {
 
 	showVersion := flag.Bool("version", false, "print the version and exit")
 	readOnly := flag.Bool("readonly", false, "with a connection: refuse writes, as a read-only saved connection does")
+	dac := flag.Bool("dac", false, "with a SQL Server connection: use the Dedicated Administrator Connection (one connection only)")
 	flag.Usage = func() {
 		out := flag.CommandLine.Output()
 		fmt.Fprintf(out, "rimor %s, a terminal workbench for SQL databases\n\n"+
 			"Usage:\n"+
-			"  rimor                     your saved connections and tabs\n"+
-			"  rimor [-readonly] TARGET  a one-shot session on TARGET, saved nowhere\n"+
-			"  rimor mcp                 MCP server for AI agents, on stdin and stdout\n"+
+			"  rimor                            your saved connections and tabs\n"+
+			"  rimor [-readonly] [-dac] TARGET  a one-shot session on TARGET, saved nowhere\n"+
+			"  rimor mcp                        MCP server for AI agents, on stdin and stdout\n"+
 			"  rimor -version\n\n"+
 			"TARGET is a connection string or an SQLite file:\n"+
 			"  postgres://user@host/db   host=… dbname=… user=…\n"+
@@ -160,27 +161,45 @@ func main() {
 		fmt.Println(line)
 		return
 	}
-	var temp *db.Config
-	switch args := flag.Args(); {
-	case len(args) > 1:
-		fmt.Fprintln(os.Stderr, "rimor: one connection at a time; see rimor -h")
-		os.Exit(2)
-	case len(args) == 1:
-		cfg, err := db.ParseTarget(args[0])
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "rimor:", err)
-			os.Exit(2)
-		}
-		cfg.ReadOnly = *readOnly
-		temp = &cfg
-	case *readOnly:
-		fmt.Fprintln(os.Stderr, "rimor: -readonly goes with a connection, e.g. rimor -readonly postgres://me@host/db")
+	temp, err := parseTargetArgs(flag.Args(), *readOnly, *dac)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "rimor:", err)
 		os.Exit(2)
 	}
 	if err := run(temp); err != nil {
 		fmt.Fprintln(os.Stderr, "rimor:", err)
 		os.Exit(1)
 	}
+}
+
+// parseTargetArgs validates the positional TARGET and the -readonly / -dac
+// flags, returning nil when rimor was started with no target.
+func parseTargetArgs(args []string, readOnly, dac bool) (*db.Config, error) {
+	switch {
+	case len(args) > 1:
+		return nil, errors.New("one connection at a time; see rimor -h")
+	case len(args) == 1:
+		cfg, err := db.ParseTarget(args[0])
+		if err != nil {
+			return nil, err
+		}
+		if dac {
+			if cfg.Driver != db.SQLServer {
+				return nil, errors.New("-dac applies only to SQL Server connections")
+			}
+			if cfg.DSN, err = db.WithDAC(cfg.DSN); err != nil {
+				return nil, err
+			}
+			cfg.DAC = true
+		}
+		cfg.ReadOnly = readOnly
+		return &cfg, nil
+	case readOnly:
+		return nil, errors.New("-readonly goes with a connection, e.g. rimor -readonly postgres://me@host/db")
+	case dac:
+		return nil, errors.New("-dac goes with a SQL Server connection, e.g. rimor -dac sqlserver://sa@host")
+	}
+	return nil, nil
 }
 
 // run starts the UI: on the saved connections and session, or, with temp,

@@ -185,7 +185,13 @@ func (q *QueryPane) run(t *tab, force bool) tea.Cmd {
 				return runDoneMsg{tab: t, gen: gen, err: fmt.Errorf("%w: %w", errTxLost, err), session: session}
 			}
 			if err != nil && attempt == 0 && db.IsConnLost(err) {
-				go pool.Release(session) // the connection went away; retry on a fresh one
+				if cfg.DAC {
+					// Close synchronously so SQL Server releases its single DAC
+					// slot before dialing again.
+					pool.Release(session)
+				} else {
+					go pool.Release(session) // the connection went away; retry on a fresh one
+				}
 				session = nil
 				ctx, cancel = context.WithCancel(context.Background())
 				opts.Cancel = cancel
@@ -288,7 +294,9 @@ func (t *tab) cancelRun() bool {
 }
 
 // dropSession gives the session back. Closing waits for open rows, so it
-// happens in the background; callers stop any fetch first.
+// happens in the background; callers stop any fetch first. For a SQL Server
+// DAC, closing runs synchronously so the server's sole admin slot is free
+// before another operation dials.
 func (t *tab) dropSession() {
 	if t.session == nil {
 		return
@@ -296,7 +304,11 @@ func (t *tab) dropSession() {
 	s := t.session
 	t.tx = db.TxState{} // closing rolls it back
 	if conn := t.sessionCtx.conn; conn != nil {
-		go conn.pool.Release(s)
+		if conn.cfg().DAC {
+			conn.pool.Release(s)
+		} else {
+			go conn.pool.Release(s)
+		}
 	} else {
 		go db.CloseSession(s)
 	}

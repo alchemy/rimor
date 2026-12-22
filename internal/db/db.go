@@ -100,6 +100,9 @@ type Config struct {
 	// (query_only); on SQL Server, which has no such session setting,
 	// rimor refuses statements that write (see CheckReadOnly).
 	ReadOnly bool `json:"read_only,omitempty"`
+	// DAC uses SQL Server's Dedicated Administrator Connection, which
+	// allows only one connection at a time. One-shot only, never saved.
+	DAC bool `json:"-"`
 	// Secret is "keychain" when the password is in the system keychain
 	// rather than in DSN (see Store). Loading puts it back in DSN, or sets
 	// SecretErr when it cannot, which connecting then reports.
@@ -186,6 +189,12 @@ func OpenDatabase(ctx context.Context, cfg Config, database string) (*sql.DB, er
 		if conn, err = sql.Open(cfg.Driver.sqlName(), dsn); err != nil {
 			return nil, err
 		}
+	}
+	if cfg.DAC {
+		// SQL Server allows at most one Dedicated Administrator Connection
+		// at a time; cap the pool so database/sql never dials a second.
+		conn.SetMaxOpenConns(1)
+		conn.SetMaxIdleConns(1)
 	}
 	ctx, cancel := withDeadline(ctx, time.Now().Add(ConnectTimeout))
 	defer cancel()

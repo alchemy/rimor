@@ -174,6 +174,10 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 
 	// Connections.
 	case openFormMsg:
+		if msg.conn != nil && msg.conn.cfg().DAC {
+			m.query.notice = mutedStyle.Render("DAC connections are one-shot only and cannot be saved.")
+			return nil
+		}
 		form, cmd := newConnForm(msg.conn, m.explorer.Names(), m.dialogWidth())
 		m.modal = form
 		return cmd
@@ -238,7 +242,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		p, cmd := newContextPicker(msg.tab, m.dialogWidth())
 		p.setHeight(m.dialogHeight())
 		m.modal = p
-		if conn := msg.tab.ctx.conn; conn != nil {
+		if conn := msg.tab.ctx.conn; conn != nil && !conn.cfg().DAC {
 			return tea.Batch(cmd, m.explorer.Expand(conn))
 		}
 		return cmd
@@ -248,6 +252,12 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.modal = nil
 		if msg.ctx == msg.tab.ctx {
 			return nil
+		}
+		if msg.ctx.conn != nil && msg.ctx.conn.cfg().DAC {
+			if other := m.query.dacTab(msg.ctx.conn); other != nil && other != msg.tab {
+				m.query.notice = errorStyle.Render("DAC allows one tab at a time (in use by " + other.title() + ").")
+				return nil
+			}
 		}
 		return m.guardTx([]*tab{msg.tab}, applyContextMsg{msg.tab, msg.ctx})
 	case applyContextMsg:
@@ -266,6 +276,8 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 	case loadedMsg:
 		cmd := m.explorer.Update(msg)
 		return tea.Batch(cmd, m.askPasswordIfRefused(msg))
+	case dacConnectedMsg:
+		return m.dacConnected(msg)
 	case passwordChosenMsg:
 		return m.usePassword(msg)
 	case UpdateMsg:
@@ -488,7 +500,15 @@ func (m *Model) choosePath(msg pathChosenMsg) {
 	q := &m.query
 	switch msg.purpose {
 	case pathOpen:
-		if err := q.Open(msg.path, m.explorer.Context()); err != nil {
+		ctx := m.explorer.Context()
+		cur := q.current()
+		replacing := cur != nil && cur.path == "" && !cur.dirty() && cur.ed.Text() == ""
+		if ctx.conn != nil && ctx.conn.cfg().DAC {
+			if other := q.dacTab(ctx.conn); other != nil && (!replacing || other != cur) {
+				ctx = queryContext{}
+			}
+		}
+		if err := q.Open(msg.path, ctx); err != nil {
 			q.notice = errorStyle.Render(err.Error())
 			return
 		}

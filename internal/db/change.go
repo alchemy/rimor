@@ -211,6 +211,9 @@ func mysqlDefinition(ctx context.Context, q querier, c *Change) (definition, err
 // changeScript is the "change" script of an object: its definition, ready
 // to run, with what running it does.
 func (p *Pool) changeScript(ctx context.Context, o Object) (Script, error) {
+	if p.cfg.DAC {
+		return Script{}, ErrDACUnsupported
+	}
 	c := changeOf(p.cfg.Driver, o)
 	ctx, cancel, conn, err := p.open(ctx, o.Database)
 	defer cancel()

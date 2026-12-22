@@ -84,6 +84,13 @@ func hasKey(pairs []pair, keys ...string) bool {
 
 // target names a server connection "host › database" (or just the host).
 func target(d Driver, dsn string) (Config, error) {
+	dac := IsDAC(d, dsn)
+	if dac {
+		var err error
+		if dsn, err = WithDAC(dsn); err != nil {
+			return Config{}, err
+		}
+	}
 	host, database := targetParts(d, dsn)
 	if host == "" {
 		host = "localhost"
@@ -92,7 +99,7 @@ func target(d Driver, dsn string) (Config, error) {
 	if database != "" {
 		name += " › " + database
 	}
-	return Config{Name: name, Driver: d, DSN: dsn}, nil
+	return Config{Name: name, Driver: d, DSN: dsn, DAC: dac}, nil
 }
 
 func targetParts(d Driver, dsn string) (host, database string) {
@@ -134,6 +141,14 @@ func targetParts(d Driver, dsn string) (host, database string) {
 		switch strings.ToLower(p.key) {
 		case "host", "server", "data source", "address", "addr":
 			host = p.value
+			if d == SQLServer {
+				for _, prefix := range []string{"admin:", "tcp:"} {
+					if len(host) > len(prefix) && strings.EqualFold(host[:len(prefix)], prefix) {
+						host = host[len(prefix):]
+						break
+					}
+				}
+			}
 		case "dbname", "database", "initial catalog":
 			database = p.value
 		}

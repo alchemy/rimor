@@ -64,7 +64,12 @@ type node struct {
 	showAll bool
 }
 
-func (n *node) expandable() bool { return n.root || n.obj.Expandable() }
+func (n *node) expandable() bool {
+	if n.root && n.conn.cfg().DAC {
+		return false
+	}
+	return n.root || n.obj.Expandable()
+}
 
 // visibleChildren are the children the tree shows: all of them, except
 // empty schemas unless the database shows all. hidden counts the rest.
@@ -332,6 +337,9 @@ func (e *Explorer) Connections() []*connection {
 // Expand opens a connection in the tree, as the context picker does when
 // it needs the connection's databases.
 func (e *Explorer) Expand(conn *connection) tea.Cmd {
+	if conn == nil || conn.cfg().DAC {
+		return nil
+	}
 	if r := e.rootOf(conn); r != nil && !r.loaded && !r.loading {
 		cmd := e.load(r)
 		e.scroll()
@@ -357,6 +365,8 @@ func (e *Explorer) Hints() string {
 		return hints("⏎", "go to", "esc", "close")
 	case e.cursor == nil:
 		return hints("⏎", "new connection", "/", "filter")
+	case e.cursor.root && e.cursor.conn.cfg().DAC:
+		return hints("x", "disconnect", "d", "remove")
 	case e.cursor.root:
 		return hints("⏎", "open", "e", "edit", "d", "del")
 	case e.cursor.obj.Kind == db.KindDatabase:
@@ -478,6 +488,19 @@ func (e *Explorer) AddTemporary(cfg db.Config) (*connection, tea.Cmd) {
 	cmd := e.load(r)
 	e.scroll()
 	return conn, cmd
+}
+
+// AddTemporaryDAC puts a one-shot SQL Server DAC connection first in the
+// tree without expanding it: SQL Server allows only one DAC connection,
+// which belongs to the query tab.
+func (e *Explorer) AddTemporaryDAC(cfg db.Config) *connection {
+	conn := newConnection(cfg)
+	conn.temporary = true
+	r := &node{conn: conn, root: true}
+	e.roots = append([]*node{r}, e.roots...)
+	e.cursor = r
+	e.scroll()
+	return conn
 }
 
 // Upsert saves a new connection (conn == nil) or replaces an existing one.
@@ -788,7 +811,9 @@ func (e *Explorer) renderLine(l line, current, focused bool) string {
 			if cfg.ReadOnly {
 				detail += " · read-only"
 			}
-			if n.conn.temporary {
+			if cfg.DAC {
+				detail = "DAC · " + detail // first: narrow panes cut the end
+			} else if n.conn.temporary {
 				detail = "temporary · " + detail // first: narrow panes cut the end
 			}
 			nameStyle = nameStyle.Bold(true)

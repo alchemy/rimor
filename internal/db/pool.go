@@ -19,6 +19,7 @@ type Pool struct {
 	mu       sync.Mutex
 	dbs      map[string]*sql.DB // keyed by database; "" is the DSN default
 	sessions map[*sql.Conn]bool // handed out by Session, closed with the pool
+	dacHeld  bool               // a DAC session is checked out or being opened
 }
 
 func NewPool(cfg Config) *Pool {
@@ -47,7 +48,7 @@ func (p *Pool) DB(ctx context.Context, database string) (*sql.DB, error) {
 // the time connecting took, so that the work still gets the time ctx
 // allowed it. Call the CancelFunc when done.
 func (p *Pool) open(ctx context.Context, database string) (context.Context, context.CancelFunc, *sql.DB, error) {
-	if !p.cfg.Driver.HasDatabases() {
+	if !p.cfg.Driver.HasDatabases() || p.cfg.DAC {
 		database = ""
 	}
 	p.mu.Lock()
@@ -82,6 +83,9 @@ func (p *Pool) open(ctx context.Context, database string) (context.Context, cont
 // Children lists the children of parent (nil for the top level) using the
 // handle of the database the parent lives in. Children inherit it.
 func (p *Pool) Children(ctx context.Context, parent *Object) ([]Object, error) {
+	if p.cfg.DAC {
+		return nil, ErrDACUnsupported
+	}
 	database := ""
 	if parent != nil {
 		database = parent.Database
@@ -113,15 +117,36 @@ func (p *Pool) Children(ctx context.Context, parent *Object) ([]Object, error) {
 // afterwards; sessions handed out before fail with sql.ErrConnDone.
 func (p *Pool) Close() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
+	sessions := make([]*sql.Conn, 0, len(p.sessions))
 	for s := range p.sessions {
-		// Closing waits for the session's open rows; the UI stops fetches
-		// first, but never block on one that is still winding down.
-		go CloseSession(s)
+		sessions = append(sessions, s)
 		delete(p.sessions, s)
 	}
+	dbs := make([]*sql.DB, 0, len(p.dbs))
 	for name, conn := range p.dbs {
-		conn.Close()
+		dbs = append(dbs, conn)
 		delete(p.dbs, name)
+	}
+	dac := p.cfg.DAC
+	p.mu.Unlock()
+
+	for _, s := range sessions {
+		if dac {
+			// Wait for the DAC socket to close so SQL Server releases its
+			// single admin slot before any reconnect or process exit.
+			CloseSession(s)
+		} else {
+			// Closing waits for the session's open rows; the UI stops fetches
+			// first, but never block on one that is still winding down.
+			go CloseSession(s)
+		}
+	}
+	for _, conn := range dbs {
+		conn.Close()
+	}
+	if dac {
+		p.mu.Lock()
+		p.dacHeld = false
+		p.mu.Unlock()
 	}
 }

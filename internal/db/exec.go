@@ -29,13 +29,42 @@ const DefaultMemoryLimit = 512 << 20
 //
 // Give it back with Release.
 func (p *Pool) Session(ctx context.Context, database string) (*sql.Conn, error) {
+	if p.cfg.DAC {
+		p.mu.Lock()
+		if p.dacHeld || len(p.sessions) > 0 {
+			p.mu.Unlock()
+			return nil, ErrDACInUse
+		}
+		p.dacHeld = true
+		p.mu.Unlock()
+	}
+	releaseDAC := func() {
+		if !p.cfg.DAC {
+			return
+		}
+		p.mu.Lock()
+		dbs := make([]*sql.DB, 0, len(p.dbs))
+		for name, c := range p.dbs {
+			dbs = append(dbs, c)
+			delete(p.dbs, name)
+		}
+		p.mu.Unlock()
+		for _, c := range dbs {
+			c.Close()
+		}
+		p.mu.Lock()
+		p.dacHeld = false
+		p.mu.Unlock()
+	}
 	ctx, cancel, conn, err := p.open(ctx, database)
 	defer cancel()
 	if err != nil {
+		releaseDAC()
 		return nil, err
 	}
 	s, err := conn.Conn(ctx)
 	if err != nil {
+		releaseDAC()
 		return nil, err
 	}
 	p.mu.Lock()
@@ -52,8 +81,24 @@ func (p *Pool) Session(ctx context.Context, database string) (*sql.Conn, error) 
 func (p *Pool) Release(s *sql.Conn) {
 	p.mu.Lock()
 	delete(p.sessions, s)
+	dac := p.cfg.DAC
 	p.mu.Unlock()
 	CloseSession(s)
+	if dac {
+		p.mu.Lock()
+		dbs := make([]*sql.DB, 0, len(p.dbs))
+		for name, c := range p.dbs {
+			dbs = append(dbs, c)
+			delete(p.dbs, name)
+		}
+		p.mu.Unlock()
+		for _, c := range dbs {
+			c.Close()
+		}
+		p.mu.Lock()
+		p.dacHeld = false
+		p.mu.Unlock()
+	}
 }
 
 // CloseSession closes a session's connection instead of pooling it:

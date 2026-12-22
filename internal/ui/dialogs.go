@@ -438,7 +438,7 @@ func (p *contextPicker) Update(msg tea.Msg) (modal, tea.Cmd) {
 			return p, nil
 		case "right", "tab":
 			if p.cursor < len(p.items) {
-				if conn := p.items[p.cursor].ctx.conn; conn != nil && p.items[p.cursor].ctx.database == "" {
+				if conn := p.items[p.cursor].ctx.conn; conn != nil && p.items[p.cursor].ctx.database == "" && !conn.cfg().DAC {
 					return p, func() tea.Msg { return expandConnMsg{conn} }
 				}
 			}
@@ -487,6 +487,8 @@ func (p *contextPicker) View(int) string {
 			s = st(plain).Render("  ") + st(iconStyle(ic)).Render(ic.String()) + gap +
 				st(textStyle.Bold(true)).Render(cfg.Name) + st(plain).Render("  ")
 			switch {
+			case cfg.DAC:
+				s += st(mutedStyle).Render("DAC · " + cfg.Driver.Short())
 			case it.state.loading:
 				s += st(accentStyle).Render("connecting…")
 			case it.state.err != nil:

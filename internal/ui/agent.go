@@ -97,6 +97,10 @@ func (m *Model) agentRequest(msg AgentRequestMsg) tea.Cmd {
 		return nil
 	}
 	pool := conn.pool
+	if pool.Config().DAC {
+		reply(nil, db.ErrDACUnsupported)
+		return nil
+	}
 	var work func(ctx context.Context) (any, error)
 	switch msg.Tool {
 	case "list_objects":
@@ -188,6 +192,7 @@ type agentConn struct {
 	Name          string `json:"name"`
 	Driver        string `json:"driver"`
 	ReadOnly      bool   `json:"read_only"`
+	DAC           bool   `json:"dac,omitempty"`
 	Open          bool   `json:"open"`
 	ServerVersion string `json:"server_version,omitempty"`
 }
@@ -205,8 +210,8 @@ func (m *Model) agentConnections(reply func(any, error)) tea.Cmd {
 		done := make(chan struct{}, len(pools))
 		for i, p := range pools {
 			cfg := p.Config()
-			out[i] = agentConn{Name: cfg.Name, Driver: cfg.Driver.Label(), ReadOnly: cfg.ReadOnly, Open: p.Connected()}
-			if !out[i].Open {
+			out[i] = agentConn{Name: cfg.Name, Driver: cfg.Driver.Label(), ReadOnly: cfg.ReadOnly, DAC: cfg.DAC, Open: p.Connected()}
+			if !out[i].Open || cfg.DAC {
 				done <- struct{}{}
 				continue
 			}
@@ -555,7 +560,7 @@ func (m *Model) agentContext(a agentArgs) (queryContext, error) {
 		return queryContext{}, err
 	}
 	ctx := queryContext{conn: conn}
-	if conn.cfg().Driver.HasDatabases() {
+	if conn.cfg().Driver.HasDatabases() && !conn.cfg().DAC {
 		ctx.database = a.Database
 	}
 	return ctx, nil
@@ -570,12 +575,25 @@ func (m *Model) agentOpen(a agentArgs) (any, error) {
 		return nil, err
 	}
 	q := &m.query
+	cur := q.current()
+	replaceCur := cur != nil && cur.path == "" && !cur.dirty() && cur.ed.Text() == ""
+	if ctx.conn != nil && ctx.conn.cfg().DAC {
+		if other := q.dacTab(ctx.conn); other != nil && (!replaceCur || other != cur) {
+			return nil, fmt.Errorf("this connection is a Dedicated Administrator Connection (one connection only) and is already in use by tab %d (%q)", other.id, other.title())
+		}
+	}
 	t := q.newTab(ctx)
 	t.name, t.agent, t.wantResults = agentTitle(a.Title, q.tabs), true, a.WantResults
 	t.ed.SetText(a.SQL)
 	t.agentVersion = t.ed.Version()
 	// An untouched empty tab is replaced rather than kept around.
-	if cur := q.current(); cur != nil && cur.path == "" && !cur.dirty() && cur.ed.Text() == "" {
+	if replaceCur {
+		// Keep a pre-opened DAC session on the replacement tab so the
+		// server's single admin connection stays open without redialling.
+		if ctx.conn != nil && ctx.conn.cfg().DAC && cur.session != nil && cur.sessionCtx == ctx && cur.run == nil && !cur.tx.Open {
+			t.session, t.sessionCtx = cur.session, cur.sessionCtx
+			cur.session = nil
+		}
 		cur.close()
 		q.tabs[q.active] = t
 		q.selectTab(q.active)
@@ -610,6 +628,11 @@ func (m *Model) agentUpdate(a agentArgs) (any, error) {
 		}
 		if ctx != t.ctx && t.tx.Open {
 			return nil, errors.New("the tab has an open transaction: the user must commit or roll it back before it can move to another connection")
+		}
+		if ctx.conn != nil && ctx.conn.cfg().DAC {
+			if other := m.query.dacTab(ctx.conn); other != nil && other != t {
+				return nil, fmt.Errorf("this connection is a Dedicated Administrator Connection (one connection only) and is already in use by tab %d (%q)", other.id, other.title())
+			}
 		}
 		t.setContext(ctx)
 	}

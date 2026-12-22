@@ -144,6 +144,9 @@ func (f *connForm) validate() bool {
 	case cfg.DSN == "":
 		f.status = errorStyle.Render(dsnLabel(cfg.Driver) + " is required.")
 		f.focus(fieldDSN)
+	case db.IsDAC(cfg.Driver, cfg.DSN):
+		f.status = errorStyle.Render("DAC connections are one-shot only: start rimor with -dac.")
+		f.focus(fieldDSN)
 	default:
 		return true
 	}
@@ -192,6 +195,10 @@ func (f *connForm) test() tea.Cmd {
 	cfg := f.cfg()
 	if cfg.DSN == "" {
 		f.status = errorStyle.Render(dsnLabel(cfg.Driver) + " is required.")
+		return nil
+	}
+	if db.IsDAC(cfg.Driver, cfg.DSN) {
+		f.status = errorStyle.Render("DAC connections are one-shot only: start rimor with -dac.")
 		return nil
 	}
 	f.testGen++

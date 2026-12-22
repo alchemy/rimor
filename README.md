@@ -302,6 +302,7 @@ on the command line:
 rimor ./app.db
 rimor postgres://me@db.local/erp
 rimor -readonly sqlserver://sa@sql.local?database=erp
+rimor -dac sqlserver://sa@sql.local
 rimor "host=db.local dbname=erp user=me"
 rimor mysql://me@db.local/shop
 ```
@@ -315,6 +316,14 @@ connections are there too. Nothing about it is saved: not in
 restored nor saved, so your usual tabs are there the next time you start
 rimor without one. To keep the connection, press `e` on it and save it.
 `-readonly` works like the connection form's read-only option.
+
+**SQL Server Dedicated Administrator Connection (DAC):** `-dac` (or a SQL
+Server connection string with `protocol=admin` or `server=admin:…`) opens a
+one-shot DAC session. Because SQL Server allows only one DAC connection at a
+time, rimor holds a single connection for that one tab, leaves explorer
+browsing and agent catalog tools disabled for it, refuses to save it, and
+closes the socket synchronously on disconnect or exit; switch databases in
+SQL with `USE`.
 
 Leave the password out: a password on the command line ends up in your
 shell history, and other users of the machine can see it in the process

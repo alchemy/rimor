@@ -27,6 +27,9 @@ type Param struct {
 // explorer. On PostgreSQL, o.Detail (the identity arguments) picks the
 // overload.
 func (p *Pool) Routine(ctx context.Context, o Object) (*Routine, error) {
+	if p.cfg.DAC {
+		return nil, ErrDACUnsupported
+	}
 	ctx, cancel, conn, err := p.open(ctx, o.Database)
 	defer cancel()
 	if err != nil {

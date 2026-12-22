@@ -54,6 +54,9 @@ func (c queryContext) render() string {
 	if cfg.ReadOnly {
 		s += mutedStyle.Render(" · read-only")
 	}
+	if cfg.DAC {
+		s += mutedStyle.Render(" · ") + lipgloss.NewStyle().Foreground(colorPeach).Bold(true).Render("DAC")
+	}
 	return s
 }
 
@@ -259,6 +262,11 @@ func (q *QueryPane) Open(path string, ctx queryContext) error {
 
 	// An untouched empty tab is replaced rather than kept around.
 	if cur := q.current(); cur != nil && cur.path == "" && !cur.dirty() && cur.ed.Text() == "" {
+		if ctx.conn != nil && ctx.conn.cfg().DAC && cur.session != nil && cur.sessionCtx == ctx && cur.run == nil && !cur.tx.Open {
+			t.session, t.sessionCtx = cur.session, cur.sessionCtx
+			cur.session = nil
+		}
+		cur.close()
 		q.tabs[q.active] = t
 		q.selectTab(q.active)
 		return nil
@@ -300,6 +308,19 @@ func (q *QueryPane) StopConnection(conn *connection) {
 			t.cancelRun()
 		}
 	}
+}
+
+// dacTab returns the first tab using a DAC connection, or nil.
+func (q *QueryPane) dacTab(conn *connection) *tab {
+	if conn == nil || !conn.cfg().DAC {
+		return nil
+	}
+	for _, t := range q.tabs {
+		if t.ctx.conn == conn || t.sessionCtx.conn == conn {
+			return t
+		}
+	}
+	return nil
 }
 
 // ForgetConnection clears the context of tabs that used a deleted
