@@ -273,6 +273,11 @@ For MySQL and MariaDB, the options after `?` are
 schema, so the explorer lists each database's tables, views, routines and
 triggers directly.
 
+Connecting gets 60 seconds, apart from the time the query that needed the
+connection is given, so a server behind a slow VPN can take its time
+logging in. The SQL Server driver also gives up on each network
+connection attempt after 15 seconds; `&dial+timeout=60` raises that.
+
 Passwords are kept in the system keychain: Keychain on macOS, Credential
 Manager on Windows, the Secret Service (GNOME Keyring, KWallet) on Linux.
 `connections.json`, readable only by you, keeps each connection string
@@ -317,13 +322,13 @@ restored nor saved, so your usual tabs are there the next time you start
 rimor without one. To keep the connection, press `e` on it and save it.
 `-readonly` works like the connection form's read-only option.
 
-**SQL Server Dedicated Administrator Connection (DAC):** `-dac` (or a SQL
-Server connection string with `protocol=admin` or `server=admin:…`) opens a
-one-shot DAC session. Because SQL Server allows only one DAC connection at a
-time, rimor holds a single connection for that one tab, leaves explorer
-browsing and agent catalog tools disabled for it, refuses to save it, and
-closes the socket synchronously on disconnect or exit; switch databases in
-SQL with `USE`.
+`-dac` opens SQL Server's Dedicated Administrator Connection, the way in
+when the server is too busy to let anyone else in; a connection string
+with `protocol=admin` or `server=admin:…` does the same. SQL Server allows
+one such connection at a time, so rimor gives it to a single tab: the
+explorer does not browse it, agents cannot read its catalog, and it cannot
+be saved. Switch databases with `USE`. Disconnecting or quitting closes it
+before going on, so the server frees it at once.
 
 Leave the password out: a password on the command line ends up in your
 shell history, and other users of the machine can see it in the process

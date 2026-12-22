@@ -464,6 +464,8 @@ footer.wrap {
     <p class="after">Press <kbd>a</kbd> in the explorer to add a connection,
       or give one on the command line for a session that is saved nowhere:
       <code>rimor ./app.db</code>, <code>rimor postgres://me@host/db</code>.
+      On SQL Server, <code>rimor -dac</code> opens the Dedicated Administrator
+      Connection, the way in when the server is too busy to let anyone else in.
       Settings live in <code>~/.config/rimor/config.toml</code>, written with
       every default on first run. Every few hours rimor asks GitHub whether a
       newer release is out, and says so above the query;
