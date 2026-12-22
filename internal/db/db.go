@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
@@ -109,8 +110,27 @@ type Config struct {
 // HasDatabases reports whether one connection reaches several databases.
 func (d Driver) HasDatabases() bool { return d != SQLite }
 
+// ConnectTimeout bounds connecting to a server: dialling, the handshake and
+// the login. It replaces the deadline of whatever asked for the connection,
+// which is sized for the catalog query that follows: on a slow network (a
+// VPN, say) connecting alone can take longer than that.
+const ConnectTimeout = 60 * time.Second
+
+// withDeadline is ctx with its deadline replaced by d: its values stay,
+// and cancelling ctx still cancels it, but ctx's own deadline passing does
+// not. Call the CancelFunc when done.
+func withDeadline(ctx context.Context, d time.Time) (context.Context, context.CancelFunc) {
+	c, cancel := context.WithDeadline(context.WithoutCancel(ctx), d)
+	stop := context.AfterFunc(ctx, func() {
+		if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			cancel()
+		}
+	})
+	return c, func() { stop(); cancel() }
+}
+
 // Open connects to the connection's default database and verifies the
-// connection is alive.
+// connection is alive, within ConnectTimeout rather than ctx's deadline.
 func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
 	return OpenDatabase(ctx, cfg, "")
 }
@@ -167,6 +187,8 @@ func OpenDatabase(ctx context.Context, cfg Config, database string) (*sql.DB, er
 			return nil, err
 		}
 	}
+	ctx, cancel := withDeadline(ctx, time.Now().Add(ConnectTimeout))
+	defer cancel()
 	if err := conn.PingContext(ctx); err != nil {
 		conn.Close()
 		return nil, err

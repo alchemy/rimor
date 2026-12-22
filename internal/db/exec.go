@@ -29,7 +29,8 @@ const DefaultMemoryLimit = 512 << 20
 //
 // Give it back with Release.
 func (p *Pool) Session(ctx context.Context, database string) (*sql.Conn, error) {
-	conn, err := p.DB(ctx, database)
+	ctx, cancel, conn, err := p.open(ctx, database)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}

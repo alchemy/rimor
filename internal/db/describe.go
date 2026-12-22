@@ -109,7 +109,8 @@ func catalogerFor(d Driver) cataloger {
 
 // Describe describes a table or view of a database ("" for the default).
 func (p *Pool) Describe(ctx context.Context, database, schema, name string) (*Table, error) {
-	conn, err := p.DB(ctx, database)
+	ctx, cancel, conn, err := p.open(ctx, database)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +120,8 @@ func (p *Pool) Describe(ctx context.Context, database, schema, name string) (*Ta
 // Search finds tables, views, routines and columns whose names contain
 // text, ignoring case; at most limit of them.
 func (p *Pool) Search(ctx context.Context, database, text string, limit int) ([]Match, error) {
-	conn, err := p.DB(ctx, database)
+	ctx, cancel, conn, err := p.open(ctx, database)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}
@@ -128,7 +130,8 @@ func (p *Pool) Search(ctx context.Context, database, text string, limit int) ([]
 
 // ServerVersion is the engine and its version, e.g. "PostgreSQL 17.2".
 func (p *Pool) ServerVersion(ctx context.Context) (string, error) {
-	conn, err := p.DB(ctx, "")
+	ctx, cancel, conn, err := p.open(ctx, "")
+	defer cancel()
 	if err != nil {
 		return "", err
 	}

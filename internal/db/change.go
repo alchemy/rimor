@@ -212,7 +212,8 @@ func mysqlDefinition(ctx context.Context, q querier, c *Change) (definition, err
 // to run, with what running it does.
 func (p *Pool) changeScript(ctx context.Context, o Object) (Script, error) {
 	c := changeOf(p.cfg.Driver, o)
-	conn, err := p.DB(ctx, o.Database)
+	ctx, cancel, conn, err := p.open(ctx, o.Database)
+	defer cancel()
 	if err != nil {
 		return Script{}, err
 	}

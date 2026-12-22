@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"sync"
+	"time"
 )
 
 // Pool holds the open handles of one saved connection, one per database:
@@ -33,8 +34,19 @@ func (p *Pool) Connected() bool {
 	return len(p.dbs) > 0
 }
 
-// DB returns the handle for a database, connecting on first use.
+// DB returns the handle for a database, connecting on first use within
+// ConnectTimeout rather than ctx's deadline.
 func (p *Pool) DB(ctx context.Context, database string) (*sql.DB, error) {
+	_, cancel, conn, err := p.open(ctx, database)
+	cancel()
+	return conn, err
+}
+
+// open is DB for work that goes on to use the handle: when it had to
+// connect, the context it returns is ctx with its deadline pushed back by
+// the time connecting took, so that the work still gets the time ctx
+// allowed it. Call the CancelFunc when done.
+func (p *Pool) open(ctx context.Context, database string) (context.Context, context.CancelFunc, *sql.DB, error) {
 	if !p.cfg.Driver.HasDatabases() {
 		database = ""
 	}
@@ -42,22 +54,29 @@ func (p *Pool) DB(ctx context.Context, database string) (*sql.DB, error) {
 	conn := p.dbs[database]
 	p.mu.Unlock()
 	if conn != nil {
-		return conn, nil
+		return ctx, func() {}, conn, nil
 	}
 
+	start := time.Now()
 	conn, err := OpenDatabase(ctx, p.cfg, database)
 	if err != nil {
-		return nil, err
+		return ctx, func() {}, nil, err
 	}
 
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if existing := p.dbs[database]; existing != nil {
 		conn.Close() // another load connected first
-		return existing, nil
+		conn = existing
+	} else {
+		p.dbs[database] = conn
 	}
-	p.dbs[database] = conn
-	return conn, nil
+	p.mu.Unlock()
+
+	if d, ok := ctx.Deadline(); ok {
+		c, cancel := withDeadline(ctx, d.Add(time.Since(start)))
+		return c, cancel, conn, nil
+	}
+	return ctx, func() {}, conn, nil
 }
 
 // Children lists the children of parent (nil for the top level) using the
@@ -67,7 +86,8 @@ func (p *Pool) Children(ctx context.Context, parent *Object) ([]Object, error) {
 	if parent != nil {
 		database = parent.Database
 	}
-	conn, err := p.DB(ctx, database)
+	ctx, cancel, conn, err := p.open(ctx, database)
+	defer cancel()
 	if err != nil {
 		return nil, err
 	}
