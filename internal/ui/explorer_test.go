@@ -112,7 +112,7 @@ func (d *driver) key(keys ...string) {
 			msg.Code = tea.KeyPgDown
 		case "space":
 			msg.Code, msg.Text = tea.KeySpace, " "
-		case "f1", "f2", "f5":
+		case "f1", "f2", "f3", "f5":
 			n, _ := strconv.Atoi(base[1:])
 			msg.Code = tea.KeyF1 + rune(n-1)
 		default:

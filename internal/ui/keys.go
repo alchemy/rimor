@@ -131,6 +131,18 @@ var (
 		{keys: []string{"ctrl+tab", "ctrl+pgdown", "alt+]"}, desc: "Next tab"},
 		{keys: []string{"ctrl+shift+tab", "ctrl+pgup", "alt+["}, desc: "Previous tab"},
 		{keys: []string{"ctrl+e"}, desc: "Change where the tab runs"},
+		{keys: []string{"ctrl+f"}, desc: "Find text, ignoring case"},
+		{keys: []string{"f3", "shift+f3"}, desc: "Find the last text again: next / previous"},
+	}}
+
+	findKeys = keyScope{"Find", []binding{
+		{keys: []string{"enter", "down", "ctrl+n", "f3"}, desc: "Next match"},
+		{keys: []string{"shift+enter", "up", "ctrl+p", "shift+f3"}, desc: "Previous match"},
+		{keys: []string{"backspace"}, desc: "Delete a character"},
+		{keys: []string{"ctrl+u"}, desc: "Clear the text"},
+		{keys: []string{"ctrl+v"}, desc: "Paste into the bar"},
+		{keys: []string{"ctrl+f"}, desc: "Keep finding (the bar is open)"},
+		{keys: []string{"esc"}, desc: "Close, leaving the match selected"},
 	}}
 
 	editorKeys = keyScope{"Editor", []binding{
@@ -223,7 +235,7 @@ var (
 // allScopes is every key table, in the order the "all keys" view lists
 // them after the app-wide keys.
 var allScopes = []keyScope{
-	paneKeys, explorerKeys, explorerFilterKeys, tabKeys, editorKeys, resultsKeys, messagesKeys, cellKeys,
+	paneKeys, explorerKeys, explorerFilterKeys, tabKeys, findKeys, editorKeys, resultsKeys, messagesKeys, cellKeys,
 	connFormKeys, passwordKeys, pickerKeys, scriptMenuKeys, exportKeys, txKeys, changeKeys, pathKeys, closeTabKeys, confirmDeleteKeys, helpKeys,
 }
 
@@ -259,6 +271,9 @@ func (m *Model) hereScopes() (string, []keyScope) {
 	}
 	if m.focus == focusExplorer && m.explorer.filtering {
 		return "Explorer filter", []keyScope{explorerFilterKeys}
+	}
+	if m.focus == focusQuery && m.query.find != nil {
+		return "Find", []keyScope{findKeys, tabKeys}
 	}
 	switch m.focus {
 	case focusQuery:

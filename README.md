@@ -57,8 +57,8 @@ It supports **PostgreSQL**, **MySQL** and **MariaDB**, **SQL Server** and **SQLi
   to `.sql` files, and the session (tabs, unsaved text, contexts, layout)
   comes back on the next start.
 - **Editor.** Syntax highlighting for each dialect (PostgreSQL, MySQL,
-  T-SQL, SQLite), selection, undo/redo, clipboard, and indentation that follows
-  the previous line.
+  T-SQL, SQLite), selection, undo/redo, clipboard, find (`ctrl+f`), and
+  indentation that follows the previous line.
 - **Results.** Rows stream in the background: the first ones show within
   milliseconds while the rest arrive, with a live count, and `esc` stops
   fetching but keeps what came. They are stored compactly (a few bytes of
@@ -465,6 +465,15 @@ and `esc` puts the tree back as it was.
 **Query:** `ctrl+s` saves, `alt+s` saves as, `ctrl+w` closes the tab,
 `ctrl+pgup/pgdn` or `alt+[`/`alt+]` switch tabs, `ctrl+e` changes the context,
 `esc` cancels a running query.
+
+`ctrl+f` finds text in the tab, ignoring case: as you type, the cursor goes
+to the first match from where it was and every match is marked; `ctrl+v`
+pastes into the bar. `enter`
+or `↓` goes to the next, `↑` to the previous, and `esc` closes the bar with
+the cursor on the match. The match is shown, not selected, so the run key
+still runs the whole tab. With the bar closed, `F3` and `shift+F3` find the
+same text again. In VS Code's terminal, `ctrl+f` opens VS Code's own find
+unless you send it to the shell.
 
 **Results:** `enter` opens the cell, `esc` stops fetching, the arrows or `hjkl` move, `pgup`/`pgdn` page, `g`/`G` jump to the
 first or last row, `home`/`end` to the first or last column, `y` copies the

@@ -30,6 +30,20 @@ type PasteTimeoutMsg struct{ seq int }
 
 // paste starts a ctrl+v.
 func (m *Model) paste() tea.Cmd {
+	m.pasteTo = nil
+	return m.askClipboard()
+}
+
+// PasteTo reads the clipboard as ctrl+v does, the terminal's or else what
+// the editor copied, and gives the text to to instead of the buffer: for
+// an input that belongs to the editor, such as the query's find bar.
+// Clipboard messages must still reach the editor.
+func (m *Model) PasteTo(to func(string)) tea.Cmd {
+	m.pasteTo = to
+	return m.askClipboard()
+}
+
+func (m *Model) askClipboard() tea.Cmd {
 	if terminalSilent {
 		m.pasteText(m.clipboard)
 		return nil
@@ -74,6 +88,13 @@ func (m *Model) pasteTimedOut(msg PasteTimeoutMsg) {
 }
 
 func (m *Model) pasteText(s string) {
+	if to := m.pasteTo; to != nil {
+		m.pasteTo = nil
+		if s != "" {
+			to(s)
+		}
+		return
+	}
 	if s == "" || m.ReadOnly {
 		return
 	}

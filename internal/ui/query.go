@@ -157,6 +157,9 @@ type QueryPane struct {
 	runKey        string // the run key for hints, as the terminal reports it
 	shareKey      string // the key that lets the agent read results
 	memoryLimit   int64  // bytes a result's rows may take
+
+	find     *finder // the find bar, while open (see find.go)
+	lastFind string  // the last text found, for F3 and the next ctrl+f
 }
 
 func (q *QueryPane) current() *tab {
@@ -170,6 +173,9 @@ func (q *QueryPane) SetSize(width, height int) {
 	q.width, q.height = width, height
 	for _, t := range q.tabs {
 		t.ed.SetSize(width, height)
+	}
+	if q.find != nil {
+		q.find.tab.ed.SetSize(width, q.editorHeight())
 	}
 }
 
@@ -217,6 +223,9 @@ func (q *QueryPane) selectTab(i int) {
 		return
 	}
 	q.active = (i + len(q.tabs)) % len(q.tabs)
+	if q.find != nil && q.find.tab != q.tabs[q.active] {
+		q.closeFind()
+	}
 	if q.focused {
 		q.Focus()
 		for j, t := range q.tabs {
@@ -356,6 +365,19 @@ func (q *QueryPane) Update(msg tea.Msg) tea.Cmd {
 
 	t := q.current()
 	key, isKey := msg.(tea.KeyPressMsg)
+	if q.find != nil && q.find.tab != t {
+		q.closeFind() // its tab was closed
+	}
+	if paste, ok := msg.(tea.PasteMsg); ok && q.find != nil {
+		q.typeFind(paste.Content)
+		return nil
+	}
+	if isKey && q.find != nil {
+		q.notice = ""
+		if cmd, handled := q.handleFindKey(key); handled {
+			return cmd
+		}
+	}
 	if isKey {
 		q.notice = ""
 		switch key.String() {
@@ -386,6 +408,15 @@ func (q *QueryPane) Update(msg tea.Msg) tea.Cmd {
 			return func() tea.Msg { return promptPathMsg{purpose: pathSaveAs, tab: t} }
 		case "ctrl+e":
 			return func() tea.Msg { return pickContextMsg{t} }
+		case "ctrl+f":
+			q.openFind(t)
+			return nil
+		case "f3":
+			q.findAgain(true)
+			return nil
+		case "shift+f3":
+			q.findAgain(false)
+			return nil
 		case "ctrl+enter", "f5", "alt+enter":
 			return q.Run(t)
 		case "esc":
@@ -399,10 +430,15 @@ func (q *QueryPane) Update(msg tea.Msg) tea.Cmd {
 
 // Cursor is the terminal cursor position inside the pane body.
 func (q *QueryPane) Cursor() (x, y int, ok bool) {
-	if t := q.current(); t != nil && q.focused {
-		return t.ed.Cursor()
+	t := q.current()
+	if t == nil || !q.focused {
+		return 0, 0, false
 	}
-	return 0, 0, false
+	if q.find != nil {
+		x, y = q.findCursor()
+		return x, y, true
+	}
+	return t.ed.Cursor()
 }
 
 func (q *QueryPane) View() string {
@@ -411,6 +447,9 @@ func (q *QueryPane) View() string {
 		return lipgloss.Place(q.width, q.height, lipgloss.Center, lipgloss.Center,
 			mutedStyle.Italic(true).Render("No open queries")+"\n\n"+
 				hints("^t", "new tab", "^o", "open file"))
+	}
+	if q.find != nil {
+		return t.ed.View() + "\n" + q.findBar()
 	}
 	return t.ed.View()
 }
@@ -513,11 +552,14 @@ func (q *QueryPane) Footer(focused bool) string {
 	if t == nil || !focused {
 		return ""
 	}
+	if q.find != nil {
+		return hints("⏎ ↓", "next", "↑", "previous", "esc", "close")
+	}
 	line, col := t.ed.CursorPosition()
 	run := "run"
 	if t.change != nil && t.ed.SelectedText() == "" {
 		run = "change the " + db.KindName(t.change.Kind)
 	}
 	return mutedStyle.Render(fmt.Sprintf("%d:%d", line+1, col+1)) + "  " +
-		hints(q.runKey, run, "^e", "context", "^s", "save")
+		hints(q.runKey, run, "^f", "find", "^e", "context", "^s", "save")
 }

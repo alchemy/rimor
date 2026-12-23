@@ -150,7 +150,7 @@ func applyPalette(p palette) {
 		Text: p.text, Keyword: p.accent, Type: p.yellow, Function: p.blue, String: p.green,
 		Number: p.peach, Comment: p.muted, Operator: p.sky, Punctuation: p.overlay,
 		Variable: p.maroon, Quoted: p.rosewater, LineNumber: p.lineNumber,
-		CurrentLineNumber: p.accent, Selection: p.selection, Placeholder: p.muted,
+		CurrentLineNumber: p.accent, Selection: p.selection, Placeholder: p.muted, Match: p.cursor,
 		ReverseSelection: p.reverse, FaintMuted: p.faint,
 	}
 }

@@ -31,6 +31,9 @@ type Theme struct {
 	Comment, Operator, Punctuation, Variable, Quoted color.Color
 
 	LineNumber, CurrentLineNumber, Selection, Placeholder color.Color
+	// Match is the background of found text, which is also underlined;
+	// the current match is selected instead.
+	Match color.Color
 
 	// ReverseSelection shows the selection in reverse video instead of the
 	// Selection background, for terminals without colour.

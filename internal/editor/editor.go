@@ -58,15 +58,26 @@ type Model struct {
 	undo, redo []snapshot
 	last       editKind
 	clipboard  string // what the editor copied last
-	// A ctrl+v waiting for the terminal's clipboard (see clipboard.go).
+	// A ctrl+v waiting for the terminal's clipboard (see clipboard.go),
+	// and where its text goes when not into the buffer.
 	pasteSeq, pasting int
+	pasteTo           func(string)
 
 	lexer          chroma.Lexer
 	classes        [][]class
 	classesVersion int
 
+	// What Highlight marks (folded), and the marked columns by row as of
+	// marksVersion (see find.go).
+	highlight    []rune
+	marks        map[int][]bool
+	marksVersion int
+	// The match Find went to (see found).
+	foundAt                pos
+	foundLen, foundVersion int
+
 	theme  Theme
-	styles [classCount][2]lipgloss.Style // [class][selected]
+	styles [classCount][3]lipgloss.Style // [class][plain, selected, found]
 	gutter [2]lipgloss.Style             // [current line]
 	muted  lipgloss.Style
 }
@@ -77,6 +88,7 @@ func New(theme Theme) *Model {
 		goal:           -1,
 		lexer:          lexerFor(SQL),
 		classesVersion: -1,
+		marksVersion:   -1,
 	}
 	m.SetTheme(theme)
 	return m
@@ -98,8 +110,13 @@ func (m *Model) SetTheme(theme Theme) {
 		}
 		m.styles[c][0] = base
 		m.styles[c][1] = base.Background(theme.Selection)
+		m.styles[c][2] = base.Underline(true)
+		if theme.Match != nil {
+			m.styles[c][2] = m.styles[c][2].Background(theme.Match)
+		}
 		if theme.ReverseSelection {
 			m.styles[c][1] = base.Reverse(true)
+			m.styles[c][2] = base.Underline(true)
 		}
 	}
 	m.gutter[0] = lipgloss.NewStyle().Foreground(theme.LineNumber).Faint(theme.FaintMuted)
@@ -776,21 +793,29 @@ func truncate(s string, w int) string {
 func (m *Model) renderLine(row, width int, selA, selB pos, hasSel bool) string {
 	line := m.lines[row]
 	classes := m.classes[row]
-	selected := func(c int) bool {
-		p := pos{row, c}
-		return hasSel && !p.less(selA) && p.less(selB)
+	marks := m.marksFor(row)
+	at, n, onFound := m.found()
+	// look is a column's style variant: selected or the match found, else
+	// another match, else plain.
+	look := func(c int) int {
+		if p := (pos{row, c}); hasSel && !p.less(selA) && p.less(selB) {
+			return 1
+		}
+		if onFound && row == at.row && c >= at.col && c < at.col+n {
+			return 1
+		}
+		if c < len(marks) && marks[c] {
+			return 2
+		}
+		return 0
 	}
 
 	var b strings.Builder
 	var run strings.Builder
-	runCls, runSel := class(0), false
+	runCls, runLook := class(0), 0
 	flush := func() {
 		if run.Len() > 0 {
-			sel := 0
-			if runSel {
-				sel = 1
-			}
-			b.WriteString(m.styles[runCls][sel].Render(run.String()))
+			b.WriteString(m.styles[runCls][runLook].Render(run.String()))
 			run.Reset()
 		}
 	}
@@ -811,10 +836,10 @@ func (m *Model) renderLine(row, width int, selA, selB pos, hasSel bool) string {
 		if used+w > width {
 			break
 		}
-		cls, sel := classes[i], selected(i)
-		if cls != runCls || sel != runSel {
+		cls, lk := classes[i], look(i)
+		if cls != runCls || lk != runLook {
 			flush()
-			runCls, runSel = cls, sel
+			runCls, runLook = cls, lk
 		}
 		run.WriteString(cell)
 		used += w
