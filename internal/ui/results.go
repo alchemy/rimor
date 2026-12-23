@@ -336,6 +336,15 @@ func (rp *ResultsPane) Update(msg tea.KeyPressMsg, t *tab) tea.Cmd {
 		return nil
 	}
 	r := t.run
+	if r.err != nil && !r.messages && !r.running {
+		switch msg.String() {
+		case "y":
+			rp.notice = okStyle.Render("✓ error copied")
+			return tea.SetClipboard(errorText(r))
+		case "enter":
+			return func() tea.Msg { return openErrorMsg{t} }
+		}
+	}
 	if r.res == nil {
 		return nil
 	}
@@ -483,10 +492,28 @@ func (rp *ResultsPane) Status(t *tab, spin string) string {
 
 // Footer shows the cell position and the current column's type.
 func (rp *ResultsPane) Footer(t *tab, focused bool) string {
-	if t == nil || t.run == nil || t.run.running || t.run.res == nil {
+	if t == nil || t.run == nil || t.run.running {
 		return ""
 	}
 	r := t.run
+	if r.err != nil && !r.messages {
+		switch {
+		case rp.notice != "":
+			return rp.notice
+		case !focused:
+			return ""
+		}
+		s := hints("⏎", "select text", "y", "copy")
+		if r.res != nil {
+			if more := batchHints(r, focused); more != "" {
+				s += mutedStyle.Render(" · ") + more
+			}
+		}
+		return s
+	}
+	if r.res == nil {
+		return ""
+	}
 	if r.messages || r.set() == nil || r.err != nil {
 		return batchHints(r, focused)
 	}

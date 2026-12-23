@@ -29,6 +29,7 @@ var handlerScopes = []struct {
 	{"query.go", "*QueryPane.Update", tabKeys},
 	{"find.go", "*QueryPane.handleFindKey", findKeys},
 	{"cell.go", "*cellPopup.Update", cellKeys},
+	{"errorcopy.go", "*errorViewer.Update", errorViewerKeys},
 	{"modal.go", "*connForm.Update", connFormKeys},
 	{"modal.go", "confirmDelete.Update", confirmDeleteKeys},
 	{"dialogs.go", "*pathPrompt.Update", pathKeys},

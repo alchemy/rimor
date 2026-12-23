@@ -89,6 +89,11 @@ var (
 		{keys: []string{"esc"}, desc: "Cancel, or stop a running export"},
 	}}
 
+	errorViewerKeys = keyScope{"Error", []binding{
+		{keys: []string{"y"}, desc: "Copy the whole error, and close"},
+		{keys: []string{"esc", "q"}, desc: "Close"},
+	}}
+
 	scriptMenuKeys = keyScope{"Scripts", []binding{
 		{keys: []string{"up", "k", "down", "j"}, desc: "Move"},
 		{keys: []string{"home", "g", "end", "G"}, desc: "First / last script"},
@@ -101,8 +106,10 @@ var (
 		{keys: []string{"pgup", "ctrl+u", "pgdown", "ctrl+d"}, desc: "Page up / down"},
 		{keys: []string{"g", "ctrl+home", "G", "ctrl+end"}, desc: "First / last row"},
 		{keys: []string{"home", "0", "end", "$"}, desc: "First / last column"},
-		{keys: []string{"enter"}, desc: "Open the cell: view, copy, edit"},
-		{keys: []string{"y"}, desc: "Copy the cell"},
+		{keys: []string{"enter"}, desc: "Open the cell: view, copy, edit", when: func(m *Model) bool { return !m.showsError() }},
+		{keys: []string{"y"}, desc: "Copy the cell", when: func(m *Model) bool { return !m.showsError() }},
+		{keys: []string{"enter"}, desc: "Open the error to select and copy part of it", when: (*Model).showsError},
+		{keys: []string{"y"}, desc: "Copy the whole error", when: (*Model).showsError},
 		{keys: []string{"Y"}, desc: "Copy the row, tab-separated"},
 		{keys: []string{"e"}, desc: "Export the result: CSV, JSON, INSERTs…"},
 		{keys: []string{"[", "]"}, desc: "Previous / next result of the batch", when: func(m *Model) bool {
@@ -236,7 +243,7 @@ var (
 // them after the app-wide keys.
 var allScopes = []keyScope{
 	paneKeys, explorerKeys, explorerFilterKeys, tabKeys, findKeys, editorKeys, resultsKeys, messagesKeys, cellKeys,
-	connFormKeys, passwordKeys, pickerKeys, scriptMenuKeys, exportKeys, txKeys, changeKeys, pathKeys, closeTabKeys, confirmDeleteKeys, helpKeys,
+	connFormKeys, passwordKeys, pickerKeys, scriptMenuKeys, errorViewerKeys, exportKeys, txKeys, changeKeys, pathKeys, closeTabKeys, confirmDeleteKeys, helpKeys,
 }
 
 // hereScopes are the key tables that apply where the user is, and a name
@@ -268,6 +275,8 @@ func (m *Model) hereScopes() (string, []keyScope) {
 		return "Export", []keyScope{exportKeys}
 	case *passwordPrompt:
 		return "Password", []keyScope{passwordKeys}
+	case *errorViewer:
+		return "Error", []keyScope{errorViewerKeys}
 	}
 	if m.focus == focusExplorer && m.explorer.filtering {
 		return "Explorer filter", []keyScope{explorerFilterKeys}

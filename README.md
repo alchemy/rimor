@@ -479,7 +479,10 @@ unless you send it to the shell.
 first or last row, `home`/`end` to the first or last column, `y` copies the
 cell, `Y` copies the row, `e` exports the result. For a SQL Server batch with several results, `[`
 and `]` switch between them (the status shows `[2/3]`), and `m` shows the
-batch's messages; `y` there copies them.
+batch's messages; `y` there copies them. When a query fails, `y` copies the
+whole error as plain text (message, code, detail, hint and the line), and
+`enter` opens it in a viewer where `shift`+arrows select and `ctrl+c` copies
+part of it.
 
 Outside the editor, `tab` cycles focus, `?` shows the keys and `q` quits. The mouse focuses panes
 and drags the borders between them; a double click on a border resets it.

@@ -316,6 +316,16 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 		m.waitTimedOut(msg.w)
 		return nil
 
+	// A failed query's error, to select and copy from.
+	case openErrorMsg:
+		if r := msg.tab.run; r != nil && r.err != nil {
+			m.modal = newErrorViewer(errorText(r), m.dialogWidth(), m.dialogHeight())
+		}
+		return nil
+	case errorCopiedMsg:
+		m.results.notice = okStyle.Render("✓ error copied")
+		return nil
+
 	// The cell popup.
 	case openCellMsg:
 		if msg.tab.run == nil || msg.tab.run.set() == nil {
