@@ -169,7 +169,14 @@ func (m *Model) handleMouse(msg tea.MouseMsg) tea.Cmd {
 		}
 		h := m.handleAt(mouse.X, mouse.Y)
 		if h == handleNone {
-			m.setFocus(m.paneAt(mouse.X, mouse.Y))
+			p := m.paneAt(mouse.X, mouse.Y)
+			if p == focusQuery && m.query.find != nil {
+				if m.split.full {
+					leftW = 0
+				}
+				m.query.clickFind(mouse.X-leftW-1, mouse.Y-1)
+			}
+			m.setFocus(p)
 			return nil
 		}
 		// A second click on the same handle resets that split.

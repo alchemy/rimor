@@ -44,6 +44,9 @@ type Model struct {
 	ReadOnly bool
 	// NoLineNumbers hides the gutter.
 	NoLineNumbers bool
+	// SingleLine makes an input field: line breaks become spaces, enter
+	// and tab do nothing, and copy and cut need a selection.
+	SingleLine bool
 
 	lines  [][]rune
 	cursor pos
@@ -52,26 +55,30 @@ type Model struct {
 
 	top, left     int
 	width, height int
-	focused       bool
-	version       int
+	// The top right corner of the view hidden by something drawn over it
+	// (see Cover).
+	coverW, coverH int
+	focused        bool
+	version        int
 
 	undo, redo []snapshot
 	last       editKind
-	clipboard  string // what the editor copied last
-	// A ctrl+v waiting for the terminal's clipboard (see clipboard.go),
-	// and where its text goes when not into the buffer.
+	// A ctrl+v waiting for the terminal's clipboard (see clipboard.go).
 	pasteSeq, pasting int
-	pasteTo           func(string)
 
 	lexer          chroma.Lexer
 	classes        [][]class
 	classesVersion int
 
-	// What Highlight marks (folded), and the marked columns by row as of
+	// What Highlight marks, and the marked columns by row as of
 	// marksVersion (see find.go).
-	highlight    []rune
+	highlight    *Pattern
 	marks        map[int][]bool
 	marksVersion int
+	// The latest pattern looked for and its matches as of matchesVersion.
+	matchesOf      *Pattern
+	matchList      []match
+	matchesVersion int
 	// The match Find went to (see found).
 	foundAt                pos
 	foundLen, foundVersion int
@@ -217,6 +224,22 @@ func (m *Model) SetSize(width, height int) {
 	m.scroll()
 }
 
+// Cover says that the top right width×height cells of the view are hidden
+// by something drawn over them: the editor scrolls to keep the cursor and
+// the match found out from under it, past the first line if need be.
+func (m *Model) Cover(width, height int) {
+	m.coverW, m.coverH = width, height
+	m.scroll()
+}
+
+// SetCursorCell moves the cursor to the character at a cell of the view,
+// as a click does.
+func (m *Model) SetCursorCell(x, y int) {
+	row := min(max(m.top+y, 0), len(m.lines)-1)
+	m.SetCursorPosition(row, m.colForDisplay(row, max(x-m.gutterWidth()+m.left, 0)))
+	m.goal, m.last = -1, editNone
+}
+
 // Cursor is the cursor's cell inside the editor's view, for placing the
 // terminal cursor. ok is false when the editor is blurred.
 func (m *Model) Cursor() (x, y int, ok bool) {
@@ -262,6 +285,17 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 		case "ctrl+a", "ctrl+c", "esc": // select and copy only
 		default:
 			return nil
+		}
+	}
+
+	if m.SingleLine {
+		switch key {
+		case "enter", "tab", "shift+tab":
+			return nil
+		case "ctrl+c", "ctrl+x":
+			if m.SelectedText() == "" {
+				return nil
+			}
 		}
 	}
 
@@ -321,7 +355,7 @@ func (m *Model) handleKey(msg tea.KeyPressMsg) tea.Cmd {
 			// No selection: the whole line, as most editors do.
 			text, ok = string(m.lines[m.cursor.row])+"\n", false
 		}
-		m.clipboard = text
+		copied = text
 		if key == "ctrl+x" {
 			m.checkpoint(editOther)
 			if ok {
@@ -522,6 +556,9 @@ func (m *Model) deleteLine(row int) {
 func (m *Model) insert(s string) {
 	m.deleteSelection()
 	s = strings.ReplaceAll(s, "\r\n", "\n")
+	if m.SingleLine {
+		s = strings.ReplaceAll(strings.Trim(s, "\n"), "\n", " ")
+	}
 	parts := strings.Split(s, "\n")
 
 	line := m.lines[m.cursor.row]
@@ -713,10 +750,14 @@ func itoa(n int) string {
 
 func (m *Model) textWidth() int { return max(m.width-m.gutterWidth(), 1) }
 
-// scroll keeps the cursor inside the viewport.
+// scroll keeps the cursor, and the match found there, inside the viewport
+// and out from under what covers it.
 func (m *Model) scroll() {
 	if m.height <= 0 {
 		return
+	}
+	if m.coverH == 0 {
+		m.top = max(m.top, 0)
 	}
 	if m.cursor.row < m.top {
 		m.top = m.cursor.row
@@ -727,11 +768,21 @@ func (m *Model) scroll() {
 	m.top = min(m.top, max(len(m.lines)-1, 0))
 
 	col, tw := m.displayCol(m.cursor), m.textWidth()
+	end := col + 1 // after the last cell to keep in view
+	if p, n, ok := m.found(); ok {
+		end = max(m.displayCol(pos{p.row, p.col + n}), end)
+	}
 	if col < m.left {
 		m.left = max(col-tw/4, 0)
 	}
-	if col >= m.left+tw {
-		m.left = col - tw + 1
+	if end > m.left+tw {
+		m.left = min(end-tw, col) // the start, when all of it does not fit
+	}
+
+	// Rows can be covered only while some below them are not.
+	cover := min(m.coverH, m.height-1)
+	if m.cursor.row-m.top < cover && m.gutterWidth()+end-m.left > m.width-m.coverW {
+		m.top = m.cursor.row - cover
 	}
 }
 
@@ -751,7 +802,7 @@ func (m *Model) View() string {
 	rows := make([]string, m.height)
 	for y := range m.height {
 		r := m.top + y
-		if r >= len(m.lines) {
+		if r < 0 || r >= len(m.lines) {
 			rows[y] = strings.Repeat(" ", m.width)
 			continue
 		}
@@ -767,7 +818,7 @@ func (m *Model) View() string {
 		}
 
 		var body string
-		if empty && y == 0 && m.Placeholder != "" {
+		if empty && r == 0 && m.Placeholder != "" {
 			body = m.muted.Render(truncate(m.Placeholder, tw))
 		} else {
 			body = m.renderLine(r, tw, selA, selB, hasSel)

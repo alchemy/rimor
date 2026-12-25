@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -8,187 +9,421 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	tea "charm.land/bubbletea/v2"
+
+	"rimor.dev/internal/editor"
 )
 
-// Finding text in the query editor (ctrl+f): a bar below the text takes
-// what to find, ignoring case. As the user types, the first match from
-// where they began is selected and every other one marked; enter and the
-// arrows step through them. Closing the bar leaves the match selected.
-// F3 and shift+F3 find the last text again with the bar closed.
+// Finding and replacing text in a query tab (ctrl+f): a box over the top
+// right corner of the editor. Its fields are editors of one line, so
+// moving, selecting, cut, copy, paste and undo work in them as they do in
+// the query, and act on them alone while they have the focus. ctrl+f, or
+// a click, moves the focus between the box and the query, and the box
+// stays until esc. Keys that are not about text, such as run and save,
+// act on the tab from either place.
+//
+// As the user types, the first match from where they began is shown and
+// every other one marked. F3 and shift+F3 find the last text again with
+// the box closed.
 
-const findLabel = " find "
+// findPlace is where the keys go while the box is open.
+type findPlace int
 
-// finder is the find bar's state. It belongs to one tab, the one active
+const (
+	inFind findPlace = iota
+	inReplace
+	inQuery // the query's editor
+)
+
+// finder is the find box's state. It belongs to one tab, the one active
 // when it opened; switching tabs closes it.
 type finder struct {
-	tab  *tab
-	text string
-	// prefilled: the text was filled in from the selection or the last
-	// search, and typing replaces it.
-	prefilled bool
-	// from is where finding as you type starts: the cursor, or the start
-	// of the selection, when the bar opened.
-	fromLine, fromCol int
+	tab        *tab
+	at         findPlace
+	text, with *editor.Model // the fields
+	replacing  bool          // the replace field shows
+
+	query   editor.Query    // as last searched; its options are the toggles
+	pattern *editor.Pattern // nil without a text, or a valid one
+	err     error           // what is wrong with the regular expression
+
+	// from is where finding as you type starts: the cursor and selection
+	// when the box took the focus, or after going to another match.
+	from editor.Mark
 }
 
-// openFind opens the find bar on t, filled with the selection when it is
-// one line, else with the last text found.
+// lastFind is what a closed box leaves for F3 and the next ctrl+f.
+type lastFind struct {
+	query editor.Query
+	with  string
+}
+
+func newFindField(placeholder, text string) *editor.Model {
+	ed := editor.New(editorTheme)
+	ed.SingleLine, ed.NoLineNumbers = true, true
+	ed.Placeholder = placeholder
+	ed.SetLanguage(editor.Plain)
+	ed.SetText(text)
+	ed.Focus()
+	return ed
+}
+
+// openFind opens the box on t, or gives an open one the focus. A
+// selection of one line becomes what to find; else the last text found
+// does. Nothing moves in the query until the user types or steps.
 func (q *QueryPane) openFind(t *tab) {
-	text := t.ed.SelectedText()
-	if text == "" || strings.Contains(text, "\n") {
-		text = q.lastFind
+	f := q.find
+	if f == nil {
+		f = &finder{
+			tab:   t,
+			text:  newFindField("find", q.last.query.Text),
+			with:  newFindField("replace with", q.last.with),
+			query: q.last.query,
+		}
+		q.find = f
 	}
-	line, col := t.ed.CursorPosition()
-	if l, c, ok := t.ed.SelectionStart(); ok {
-		line, col = l, c
+	f.at = inFind
+	f.from = t.ed.Mark()
+	if s := t.ed.SelectedText(); s != "" && !strings.Contains(s, "\n") {
+		if f.query.Regex {
+			s = regexp.QuoteMeta(s)
+		}
+		f.text.SetText(s)
 	}
-	q.find = &finder{tab: t, text: text, prefilled: text != "", fromLine: line, fromCol: col}
-	t.ed.SetSize(q.width, q.editorHeight())
-	t.ed.Highlight(text)
-	if text != "" {
-		t.ed.FindFrom(text, line, col)
-	}
+	f.text.SelectAll()
+	f.compile()
+	q.placeFind()
 }
 
-// closeFind closes the bar, keeping the match selected and remembering
-// the text for F3.
+// closeFind closes the box, leaving the cursor on the match.
 func (q *QueryPane) closeFind() {
 	f := q.find
 	if f == nil {
 		return
 	}
-	if f.text != "" {
-		q.lastFind = f.text
+	if f.query.Text != "" {
+		q.last = lastFind{f.query, f.with.Text()}
 	}
 	q.find = nil
-	f.tab.ed.Highlight("")
-	f.tab.ed.SetSize(q.width, q.height)
+	f.tab.ed.Highlight(nil)
+	f.tab.ed.Cover(0, 0)
 }
 
-// setFindText changes what is found and selects its first match from
-// where finding began; without one, the cursor goes back there.
-func (q *QueryPane) setFindText(text string) {
-	f := q.find
-	f.text, f.prefilled = text, false
-	f.tab.ed.Highlight(text)
-	if text == "" || !f.tab.ed.FindFrom(text, f.fromLine, f.fromCol) {
-		f.tab.ed.SetCursorPosition(f.fromLine, f.fromCol)
+// inFindBox reports whether the box has the pane's keys.
+func (q *QueryPane) inFindBox() bool { return q.find != nil && q.find.at != inQuery }
+
+// field is the field with the focus, or nil.
+func (f *finder) field() *editor.Model {
+	switch f.at {
+	case inFind:
+		return f.text
+	case inReplace:
+		return f.with
+	}
+	return nil
+}
+
+// compile prepares what the find field and the toggles say.
+func (f *finder) compile() {
+	f.query.Text = f.text.Text()
+	f.pattern, f.err = editor.Compile(f.query)
+	f.tab.ed.Highlight(f.pattern)
+}
+
+// search shows the first match from where finding began; without one, the
+// cursor and the selection go back there.
+func (f *finder) search() {
+	f.compile()
+	if !f.tab.ed.FindFrom(f.pattern, f.from) {
+		f.tab.ed.Restore(f.from)
 	}
 }
 
-// editorHeight is the height the active tab's editor gets: all of the
-// pane but the find bar's line.
-func (q *QueryPane) editorHeight() int {
-	if q.find != nil {
-		return max(q.height-1, 1)
+// step goes to the next or previous match.
+func (f *finder) step(forward bool) {
+	if f.tab.ed.Find(f.pattern, forward) {
+		f.from = f.tab.ed.Mark()
 	}
-	return q.height
 }
 
-// handleFindKey handles a key while the find bar is open. Keys it does
-// not take close the bar and then act as usual: an arrow left moves from
-// the match, ctrl+s saves.
-func (q *QueryPane) handleFindKey(msg tea.KeyPressMsg) (cmd tea.Cmd, handled bool) {
+// updateField gives a message to a field, and finds again if it changed
+// what to find.
+func (f *finder) updateField(field *editor.Model, msg tea.Msg) tea.Cmd {
+	cmd := field.Update(msg)
+	if f.text.Text() != f.query.Text {
+		f.search()
+	}
+	return cmd
+}
+
+// handleFindKey handles the keys that are the box's own while it has the
+// focus. The pane's commands come next, and the rest edit the field.
+func (q *QueryPane) handleFindKey(msg tea.KeyPressMsg) (handled bool) {
 	f := q.find
 	switch msg.String() {
-	case "ctrl+v":
-		// The clipboard as the editor's ctrl+v reads it, into the bar; it
-		// may arrive later, when the bar has closed.
-		return f.tab.ed.PasteTo(func(s string) {
-			if q.find == f {
-				q.typeFind(s)
-			}
-		}), true
 	case "esc":
 		q.closeFind()
-	case "enter", "down", "ctrl+n", "f3":
-		q.findAgain(true)
+	case "enter":
+		if f.at == inReplace {
+			f.tab.ed.Replace(f.pattern, f.with.Text())
+			f.from = f.tab.ed.Mark()
+		} else {
+			f.step(true)
+		}
+	case "down", "ctrl+n", "f3":
+		f.step(true)
 	case "shift+enter", "up", "ctrl+p", "shift+f3":
-		q.findAgain(false)
+		f.step(false)
+	case "ctrl+r":
+		if f.at == inReplace {
+			q.replaceAll()
+		}
+	case "tab", "shift+tab":
+		if f.at == inFind {
+			f.at, f.replacing = inReplace, true
+			f.with.SelectAll()
+		} else {
+			f.at = inFind
+		}
+		q.placeFind()
 	case "ctrl+f":
-		// Already open: nothing to do.
-	case "backspace":
-		if f.prefilled {
-			q.setFindText("")
-		} else if r := []rune(f.text); len(r) > 0 {
-			q.setFindText(string(r[:len(r)-1]))
-		}
+		f.at = inQuery
+	case "alt+c":
+		f.query.Case = !f.query.Case
+		f.search()
+	case "alt+w":
+		f.query.Word = !f.query.Word
+		f.search()
+	case "alt+r":
+		f.query.Regex = !f.query.Regex
+		f.search()
 	case "ctrl+u":
-		q.setFindText("")
+		f.field().ReplaceText("")
+		f.updateField(f.field(), nil)
 	default:
-		if msg.Text == "" || msg.Mod&(tea.ModCtrl|tea.ModAlt|tea.ModSuper) != 0 {
-			q.closeFind()
-			return nil, false
-		}
-		q.typeFind(msg.Text)
+		return false
 	}
-	return nil, true
+	return true
 }
 
-// typeFind adds typed or pasted text, replacing a prefilled one.
-func (q *QueryPane) typeFind(s string) {
-	s = strings.Join(strings.Fields(strings.ReplaceAll(s, "\n", " ")), " ")
-	if s == "" {
-		return
-	}
-	if q.find.prefilled {
-		q.setFindText(s)
-		return
-	}
-	q.setFindText(q.find.text + s)
-}
-
-// findAgain selects the next or previous match: of the bar's text while
-// it is open, else of the last text found (F3), saying where it is.
-func (q *QueryPane) findAgain(forward bool) {
-	t, text := q.current(), q.lastFind
-	if q.find != nil {
-		t, text = q.find.tab, q.find.text
-		q.find.prefilled = false
-	}
-	if t == nil || text == "" {
-		return
-	}
-	if !t.ed.Find(text, forward) {
-		if q.find == nil {
-			q.notice = mutedStyle.Render(strconv.Quote(text) + ": no match")
-		}
-		return
-	}
-	if q.find == nil {
-		i, n := t.ed.Matches(text)
-		q.notice = mutedStyle.Render(strconv.Quote(text) + ": " + strconv.Itoa(i) + " of " + strconv.Itoa(n))
-	}
-}
-
-// findBar draws the bar: the label, the text and where the selection is
-// among the matches.
-func (q *QueryPane) findBar() string {
+func (q *QueryPane) replaceAll() {
 	f := q.find
-	text := textStyle.Render(f.text)
-	if f.prefilled {
-		text = onSelection(textStyle).Render(f.text)
-	}
-	bar := accentStyle.Render(findLabel) + text
-	i, n := f.tab.ed.Matches(f.text)
-	switch {
-	case f.text == "":
-		bar += mutedStyle.Italic(true).Render("type to find, ignoring case")
-	case n == 0:
-		bar += errorStyle.Render("  no match")
-	case i == 0:
-		bar += mutedStyle.Render("  " + strconv.Itoa(n) + " matches")
+	n := f.tab.ed.ReplaceAll(f.pattern, f.with.Text())
+	f.from = f.tab.ed.Mark()
+	switch n {
+	case 0:
+		q.notice = mutedStyle.Render("nothing to replace")
+	case 1:
+		q.notice = okStyle.Render("✓ 1 match replaced")
 	default:
-		bar += mutedStyle.Render("  " + strconv.Itoa(i) + " of " + strconv.Itoa(n))
+		q.notice = okStyle.Render("✓ " + strconv.Itoa(n) + " matches replaced")
 	}
-	bar = ansi.Truncate(bar, q.width, "…")
-	if pad := q.width - lipgloss.Width(bar); pad > 0 {
-		bar += strings.Repeat(" ", pad)
-	}
-	return bar
 }
 
-// findCursor is where the terminal cursor goes in the bar: after the text.
+// findAgain is F3 in the query: the box's text while it is open, else the
+// last text found, saying which match it is.
+func (q *QueryPane) findAgain(t *tab, forward bool) {
+	if q.find != nil {
+		q.find.step(forward)
+		return
+	}
+	p, err := editor.Compile(q.last.query)
+	if p == nil || err != nil {
+		return
+	}
+	text := strconv.Quote(q.last.query.Text)
+	if !t.ed.Find(p, forward) {
+		q.notice = mutedStyle.Render(text + ": no match")
+		return
+	}
+	i, n := t.ed.Matches(p)
+	q.notice = mutedStyle.Render(text + ": " + strconv.Itoa(i) + " of " + strconv.Itoa(n))
+}
+
+// ── The box ─────────────────────────────────────────────────────────────────
+
+const (
+	findWidth = 44 // at most, borders included
+
+	findLabel, replaceLabel = " find    ", " replace "
+	findCountWidth          = 13 // in the box without borders
+)
+
+// findBox is where the box is in the pane, and what it shows.
+type findBox struct {
+	x, width, height int
+	bordered         bool
+	fields           []findPlace // one row each
+	fieldX           int         // of the text, in the pane
+}
+
+// findBox lays the box out. In a pane too low for its borders it goes
+// without, and in a very low one it shows only the field in use.
+func (q *QueryPane) findBox() findBox {
+	f := q.find
+	b := findBox{width: min(findWidth, q.width), fields: []findPlace{inFind}}
+	if f.replacing {
+		b.fields = append(b.fields, inReplace)
+	}
+	b.x = q.width - b.width
+	b.height = len(b.fields) + 2
+	b.bordered = q.height >= b.height+2
+	if b.bordered {
+		b.fieldX = b.x + 2
+		return b
+	}
+	if q.height <= len(b.fields) {
+		b.fields = []findPlace{inFind}
+		if f.at == inReplace {
+			b.fields[0] = inReplace
+		}
+	}
+	b.height = len(b.fields)
+	b.fieldX = b.x + lipgloss.Width(findLabel)
+	return b
+}
+
+// placeFind sizes the fields for the box, and tells the editor what the
+// box hides.
+func (q *QueryPane) placeFind() {
+	b := q.findBox()
+	width := b.width - 4
+	if !b.bordered {
+		width = b.width - lipgloss.Width(findLabel) - findCountWidth
+	}
+	q.find.text.SetSize(max(width, 1), 1)
+	q.find.with.SetSize(max(width, 1), 1)
+	q.find.tab.ed.Cover(b.width, b.height)
+}
+
+// clickFind handles a click in the pane while the box is open: on a field
+// it puts the cursor there, elsewhere in the box it gives the box the
+// focus, and outside it gives it to the query.
+func (q *QueryPane) clickFind(x, y int) {
+	f := q.find
+	b := q.findBox()
+	if x < b.x || y >= b.height {
+		f.at = inQuery
+		return
+	}
+	row := y
+	if b.bordered {
+		row--
+	}
+	if row < 0 || row >= len(b.fields) {
+		if f.at == inQuery {
+			f.at, f.from = inFind, f.tab.ed.Mark()
+		}
+		return
+	}
+	if f.at == inQuery {
+		f.from = f.tab.ed.Mark()
+	}
+	f.at = b.fields[row]
+	f.field().SetCursorCell(x-b.fieldX, 0)
+}
+
+// findCursor is where the terminal cursor goes while the box has the focus.
 func (q *QueryPane) findCursor() (x, y int) {
-	return min(lipgloss.Width(findLabel+q.find.text), max(q.width-1, 0)), q.height - 1
+	b := q.findBox()
+	f := q.find
+	for i, p := range b.fields {
+		if p == f.at {
+			y = i
+		}
+	}
+	if b.bordered {
+		y++
+	}
+	x, _, _ = f.field().Cursor()
+	return b.fieldX + x, y
+}
+
+// count says how many matches there are, and which one is shown.
+func (f *finder) count() string {
+	i, n := f.tab.ed.Matches(f.pattern)
+	switch {
+	case f.err != nil:
+		return errorStyle.Render("bad pattern")
+	case f.pattern == nil:
+		return ""
+	case n == 0:
+		return errorStyle.Render("no match")
+	case i > 0:
+		return mutedStyle.Render(strconv.Itoa(i) + " of " + strconv.Itoa(n))
+	case n == 1:
+		return mutedStyle.Render("1 match")
+	}
+	return mutedStyle.Render(strconv.Itoa(n) + " matches")
+}
+
+// toggles draws the search options with their keys, those that are on
+// standing out.
+func (f *finder) toggles(width int) string {
+	alt := "alt+"
+	if width < findWidth {
+		alt = "" // the help has the whole key
+	}
+	var parts []string
+	for _, o := range []struct {
+		key, name string
+		on        bool
+	}{{"c", "case", f.query.Case}, {"w", "word", f.query.Word}, {"r", "regex", f.query.Regex}} {
+		name := mutedStyle.Render(o.name)
+		if o.on {
+			name = onSelection(accentStyle.Bold(true)).Render(o.name)
+		}
+		parts = append(parts, hintKey.Render(alt+o.key)+" "+name)
+	}
+	return strings.Join(parts, mutedStyle.Render(" · "))
+}
+
+// view draws the box.
+func (f *finder) view(b findBox, focused bool) string {
+	focused = focused && f.at != inQuery
+	views := map[findPlace]string{inFind: f.text.View(), inReplace: f.with.View()}
+	var rows []string
+	if b.bordered {
+		for _, p := range b.fields {
+			rows = append(rows, " "+views[p])
+		}
+		box := pane{title: "Find", corner: f.count(), footer: f.toggles(b.width)}
+		return box.render(strings.Join(rows, "\n"), b.width, b.height, focused)
+	}
+	label := titleStyle
+	if focused {
+		label = accentStyle
+	}
+	for i, p := range b.fields {
+		name := findLabel
+		if p == inReplace {
+			name = replaceLabel
+		}
+		row := label.Render(name) + views[p]
+		if i == 0 {
+			row += " " + f.count()
+		}
+		row = ansi.Truncate(row, b.width, "…")
+		rows = append(rows, row+strings.Repeat(" ", max(b.width-lipgloss.Width(row), 0)))
+	}
+	return strings.Join(rows, "\n")
+}
+
+// findOver draws the box over the editor's view.
+func (q *QueryPane) findOver(body string) string {
+	b := q.findBox()
+	return lipgloss.NewCompositor(
+		lipgloss.NewLayer(body),
+		lipgloss.NewLayer(q.find.view(b, q.focused)).X(b.x).Z(1),
+	).Render()
+}
+
+// findHints is the pane's footer while the box has the focus.
+func (f *finder) findHints() string {
+	switch {
+	case f.err != nil:
+		return errorStyle.Render(ansi.Truncate(f.err.Error(), 50, "…"))
+	case f.at == inReplace:
+		return hints("⏎", "replace", "^r", "all", "tab", "find", "esc", "close")
+	}
+	return hints("⏎ ↓", "next", "↑", "previous", "tab", "replace", "^f", "to the query", "esc", "close")
 }

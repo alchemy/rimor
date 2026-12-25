@@ -394,10 +394,7 @@ func (m *Model) update(msg tea.Msg) tea.Cmd {
 			m.modal, cmd = m.modal.Update(msg)
 			return cmd
 		}
-		if t := m.query.current(); t != nil {
-			return t.ed.Update(msg)
-		}
-		return nil
+		return m.query.clipboard(msg)
 	case tea.PasteMsg:
 		if m.modal != nil {
 			var cmd tea.Cmd

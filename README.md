@@ -57,7 +57,7 @@ It supports **PostgreSQL**, **MySQL** and **MariaDB**, **SQL Server** and **SQLi
   to `.sql` files, and the session (tabs, unsaved text, contexts, layout)
   comes back on the next start.
 - **Editor.** Syntax highlighting for each dialect (PostgreSQL, MySQL,
-  T-SQL, SQLite), selection, undo/redo, clipboard, find (`ctrl+f`), and
+  T-SQL, SQLite), selection, undo/redo, clipboard, find and replace (`ctrl+f`), and
   indentation that follows the previous line.
 - **Results.** Rows stream in the background: the first ones show within
   milliseconds while the rest arrive, with a live count, and `esc` stops
@@ -466,14 +466,27 @@ and `esc` puts the tree back as it was.
 `ctrl+pgup/pgdn` or `alt+[`/`alt+]` switch tabs, `ctrl+e` changes the context,
 `esc` cancels a running query.
 
-`ctrl+f` finds text in the tab, ignoring case: as you type, the cursor goes
-to the first match from where it was and every match is marked; `ctrl+v`
-pastes into the bar. `enter`
-or `↓` goes to the next, `↑` to the previous, and `esc` closes the bar with
-the cursor on the match. The match is shown, not selected, so the run key
-still runs the whole tab. With the bar closed, `F3` and `shift+F3` find the
-same text again. In VS Code's terminal, `ctrl+f` opens VS Code's own find
-unless you send it to the shell.
+`ctrl+f` opens the find box in the editor's top right corner. As you type,
+the cursor goes to the first match from where it was and every match is
+marked. `enter` or `↓` goes to the next, `↑` to the previous. The match is
+shown, not selected, so the run key still runs the whole tab, or what you had
+selected before finding.
+
+While the box has the focus, selecting, cut, copy, paste and undo work in the
+box alone. Run, save and the other commands act on the tab as usual. `ctrl+f`
+or a click moves the focus between the box and the query, and `esc` closes
+the box. With it closed, `F3` and `shift+F3` find the same text again.
+
+Finding ignores case; `alt+c` matches it, `alt+w` finds whole words only, and
+`alt+r` takes a regular expression ([Go syntax](https://pkg.go.dev/regexp/syntax),
+within a line). `tab` goes to the replace field: there `enter` replaces the
+match shown and goes to the next, and `ctrl+r` replaces them all. Undo it
+in the query: `ctrl+f`, then `ctrl+z`. With a regular expression, the
+replacement may use `$1` or `${name}` for a group, `$&` for the whole match,
+`$$` for a dollar sign, and `\n` and `\t`.
+
+In VS Code's terminal, `ctrl+f` opens VS Code's own find unless you send it to
+the shell.
 
 **Results:** `enter` opens the cell, `esc` stops fetching, the arrows or `hjkl` move, `pgup`/`pgdn` page, `g`/`G` jump to the
 first or last row, `home`/`end` to the first or last column, `y` copies the

@@ -9,7 +9,8 @@ import (
 // ctrl+v pastes the system clipboard, which a terminal program can only
 // ask the terminal for (OSC 52). Some terminals answer at once, some ask
 // the user first (kitty and Ghostty by default), many never answer. So the
-// editor asks, waits, and falls back to what it copied itself; a terminal
+// editor asks, waits, and falls back to what was last copied from any
+// editor of the program; a terminal
 // that stayed silent is not asked again, and one that answered is given
 // longer, since it may be waiting for the user.
 
@@ -25,27 +26,17 @@ var (
 	terminalSilent  bool // it never answered: do not ask
 )
 
+// copied is what an editor copied last. All editors share it, as they
+// would the system's clipboard: a query's tabs, its find box, a cell.
+var copied string
+
 // PasteTimeoutMsg ends a wait for the terminal's clipboard.
 type PasteTimeoutMsg struct{ seq int }
 
 // paste starts a ctrl+v.
 func (m *Model) paste() tea.Cmd {
-	m.pasteTo = nil
-	return m.askClipboard()
-}
-
-// PasteTo reads the clipboard as ctrl+v does, the terminal's or else what
-// the editor copied, and gives the text to to instead of the buffer: for
-// an input that belongs to the editor, such as the query's find bar.
-// Clipboard messages must still reach the editor.
-func (m *Model) PasteTo(to func(string)) tea.Cmd {
-	m.pasteTo = to
-	return m.askClipboard()
-}
-
-func (m *Model) askClipboard() tea.Cmd {
 	if terminalSilent {
-		m.pasteText(m.clipboard)
+		m.pasteText(copied)
 		return nil
 	}
 	m.pasteSeq++
@@ -58,8 +49,8 @@ func (m *Model) askClipboard() tea.Cmd {
 }
 
 // clipboardAnswered pastes the terminal's answer, if a paste waits for it;
-// an empty answer (nothing there, or refused) falls back to the editor's
-// own copy.
+// an empty answer (nothing there, or refused) falls back to what an editor
+// copied.
 func (m *Model) clipboardAnswered(msg tea.ClipboardMsg) {
 	if msg.Selection != 0 && msg.Selection != 'c' {
 		return // the primary selection, not asked for
@@ -72,7 +63,7 @@ func (m *Model) clipboardAnswered(msg tea.ClipboardMsg) {
 	if msg.Content != "" {
 		m.pasteText(msg.Content)
 	} else {
-		m.pasteText(m.clipboard)
+		m.pasteText(copied)
 	}
 }
 
@@ -84,17 +75,10 @@ func (m *Model) pasteTimedOut(msg PasteTimeoutMsg) {
 	if !terminalAnswers {
 		terminalSilent = true
 	}
-	m.pasteText(m.clipboard)
+	m.pasteText(copied)
 }
 
 func (m *Model) pasteText(s string) {
-	if to := m.pasteTo; to != nil {
-		m.pasteTo = nil
-		if s != "" {
-			to(s)
-		}
-		return
-	}
 	if s == "" || m.ReadOnly {
 		return
 	}

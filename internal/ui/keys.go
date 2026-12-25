@@ -126,11 +126,17 @@ var (
 		}},
 	}}
 
+	// Keys of the query that mean something else in the find box.
+	outsideFind = func(m *Model) bool { return !m.query.inFindBox() }
+
 	tabKeys = keyScope{"Query tabs", []binding{
 		{keys: []string{"ctrl+enter", "f5", "alt+enter"}, desc: "Run the selection, or the whole tab"},
 		{keys: []string{"esc"}, desc: "Cancel the running query", when: func(m *Model) bool {
 			t := m.query.current()
-			return t != nil && t.run.busy()
+			return t != nil && t.run.busy() && !m.query.inFindBox()
+		}},
+		{keys: []string{"esc"}, desc: "Close the find box", when: func(m *Model) bool {
+			return m.query.find != nil && !m.query.inFindBox()
 		}},
 		{keys: []string{"ctrl+s"}, desc: "Save the tab"},
 		{keys: []string{"alt+s"}, desc: "Save as"},
@@ -138,18 +144,21 @@ var (
 		{keys: []string{"ctrl+tab", "ctrl+pgdown", "alt+]"}, desc: "Next tab"},
 		{keys: []string{"ctrl+shift+tab", "ctrl+pgup", "alt+["}, desc: "Previous tab"},
 		{keys: []string{"ctrl+e"}, desc: "Change where the tab runs"},
-		{keys: []string{"ctrl+f"}, desc: "Find text, ignoring case"},
-		{keys: []string{"f3", "shift+f3"}, desc: "Find the last text again: next / previous"},
+		{keys: []string{"ctrl+f"}, desc: "Find and replace", when: outsideFind},
+		{keys: []string{"f3", "shift+f3"}, desc: "Find the last text again: next / previous", when: outsideFind},
 	}}
 
 	findKeys = keyScope{"Find", []binding{
-		{keys: []string{"enter", "down", "ctrl+n", "f3"}, desc: "Next match"},
+		{keys: []string{"enter", "down", "ctrl+n", "f3"}, desc: "Next match; in the replace field, enter replaces this one"},
 		{keys: []string{"shift+enter", "up", "ctrl+p", "shift+f3"}, desc: "Previous match"},
-		{keys: []string{"backspace"}, desc: "Delete a character"},
-		{keys: []string{"ctrl+u"}, desc: "Clear the text"},
-		{keys: []string{"ctrl+v"}, desc: "Paste into the bar"},
-		{keys: []string{"ctrl+f"}, desc: "Keep finding (the bar is open)"},
-		{keys: []string{"esc"}, desc: "Close, leaving the match selected"},
+		{keys: []string{"tab", "shift+tab"}, desc: "To the replace field, or back"},
+		{keys: []string{"ctrl+r"}, desc: "In the replace field: replace every match"},
+		{keys: []string{"alt+c"}, desc: "Match case"},
+		{keys: []string{"alt+w"}, desc: "Whole words only"},
+		{keys: []string{"alt+r"}, desc: "Regular expression; $1 in the replacement is a group"},
+		{keys: []string{"ctrl+u"}, desc: "Clear the field"},
+		{keys: []string{"ctrl+f"}, desc: "To the query, leaving the box open; again to come back"},
+		{keys: []string{"esc"}, desc: "Close, leaving the cursor on the match"},
 	}}
 
 	editorKeys = keyScope{"Editor", []binding{
@@ -163,12 +172,12 @@ var (
 		{keys: []string{"ctrl+v"}, desc: "Paste the clipboard, if the terminal shares it; else what rimor copied"},
 		{keys: []string{"ctrl+z"}, desc: "Undo"},
 		{keys: []string{"ctrl+y", "ctrl+shift+z"}, desc: "Redo"},
-		{keys: []string{"enter"}, desc: "New line, keeping the indentation"},
-		{keys: []string{"tab", "shift+tab"}, desc: "Indent / dedent the selected lines"},
+		{keys: []string{"enter"}, desc: "New line, keeping the indentation", when: outsideFind},
+		{keys: []string{"tab", "shift+tab"}, desc: "Indent / dedent the selected lines", when: outsideFind},
 		{keys: []string{"backspace", "delete"}, desc: "Delete a character"},
 		{keys: []string{"ctrl+backspace", "alt+backspace", "ctrl+h"}, desc: "Delete the word before"},
 		{keys: []string{"ctrl+delete", "alt+delete", "alt+d"}, desc: "Delete the word after"},
-		{keys: []string{"esc"}, desc: "Clear the selection"},
+		{keys: []string{"esc"}, desc: "Clear the selection", when: outsideFind},
 	}}
 
 	paneKeys = keyScope{"Panes", []binding{
@@ -281,8 +290,8 @@ func (m *Model) hereScopes() (string, []keyScope) {
 	if m.focus == focusExplorer && m.explorer.filtering {
 		return "Explorer filter", []keyScope{explorerFilterKeys}
 	}
-	if m.focus == focusQuery && m.query.find != nil {
-		return "Find", []keyScope{findKeys, tabKeys}
+	if m.focus == focusQuery && m.query.inFindBox() {
+		return "Find", []keyScope{findKeys, editorKeys, tabKeys}
 	}
 	switch m.focus {
 	case focusQuery:

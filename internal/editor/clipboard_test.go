@@ -9,7 +9,7 @@ import (
 // freshTerminal forgets what earlier tests taught about the terminal.
 func freshTerminal(t *testing.T) {
 	terminalAnswers, terminalSilent = false, false
-	t.Cleanup(func() { terminalAnswers, terminalSilent = false, false })
+	t.Cleanup(func() { terminalAnswers, terminalSilent, copied = false, false, "" })
 }
 
 func ctrlV(m *Model) tea.Cmd {

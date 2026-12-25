@@ -109,6 +109,10 @@ func (q *QueryPane) SetTheme(theme editor.Theme) {
 	for _, t := range q.tabs {
 		t.ed.SetTheme(theme)
 	}
+	if q.find != nil {
+		q.find.text.SetTheme(theme)
+		q.find.with.SetTheme(theme)
+	}
 }
 
 func (t *tab) setContext(ctx queryContext) {
@@ -158,8 +162,8 @@ type QueryPane struct {
 	shareKey      string // the key that lets the agent read results
 	memoryLimit   int64  // bytes a result's rows may take
 
-	find     *finder // the find bar, while open (see find.go)
-	lastFind string  // the last text found, for F3 and the next ctrl+f
+	find *finder  // the find box, while open (see find.go)
+	last lastFind // what it looked for when it closed
 }
 
 func (q *QueryPane) current() *tab {
@@ -175,7 +179,7 @@ func (q *QueryPane) SetSize(width, height int) {
 		t.ed.SetSize(width, height)
 	}
 	if q.find != nil {
-		q.find.tab.ed.SetSize(width, q.editorHeight())
+		q.placeFind()
 	}
 }
 
@@ -368,14 +372,10 @@ func (q *QueryPane) Update(msg tea.Msg) tea.Cmd {
 	if q.find != nil && q.find.tab != t {
 		q.closeFind() // its tab was closed
 	}
-	if paste, ok := msg.(tea.PasteMsg); ok && q.find != nil {
-		q.typeFind(paste.Content)
-		return nil
-	}
-	if isKey && q.find != nil {
+	if isKey && q.inFindBox() {
 		q.notice = ""
-		if cmd, handled := q.handleFindKey(key); handled {
-			return cmd
+		if q.handleFindKey(key) {
+			return nil
 		}
 	}
 	if isKey {
@@ -412,10 +412,10 @@ func (q *QueryPane) Update(msg tea.Msg) tea.Cmd {
 			q.openFind(t)
 			return nil
 		case "f3":
-			q.findAgain(true)
+			q.findAgain(t, true)
 			return nil
 		case "shift+f3":
-			q.findAgain(false)
+			q.findAgain(t, false)
 			return nil
 		case "ctrl+enter", "f5", "alt+enter":
 			return q.Run(t)
@@ -423,9 +423,30 @@ func (q *QueryPane) Update(msg tea.Msg) tea.Cmd {
 			if t.cancelRun() {
 				return nil
 			}
+			if q.find != nil {
+				q.closeFind()
+				return nil
+			}
 		}
 	}
+	if q.inFindBox() {
+		return q.find.updateField(q.find.field(), msg)
+	}
 	return t.ed.Update(msg)
+}
+
+// clipboard hands the terminal's clipboard, or the end of the wait for
+// it, to the editor whose ctrl+v asked; the others ignore it.
+func (q *QueryPane) clipboard(msg tea.Msg) tea.Cmd {
+	t := q.current()
+	if t == nil {
+		return nil
+	}
+	cmds := []tea.Cmd{t.ed.Update(msg)}
+	if f := q.find; f != nil {
+		cmds = append(cmds, f.updateField(f.text, msg), f.updateField(f.with, msg))
+	}
+	return tea.Batch(cmds...)
 }
 
 // Cursor is the terminal cursor position inside the pane body.
@@ -434,7 +455,7 @@ func (q *QueryPane) Cursor() (x, y int, ok bool) {
 	if t == nil || !q.focused {
 		return 0, 0, false
 	}
-	if q.find != nil {
+	if q.inFindBox() {
 		x, y = q.findCursor()
 		return x, y, true
 	}
@@ -449,7 +470,7 @@ func (q *QueryPane) View() string {
 				hints("^t", "new tab", "^o", "open file"))
 	}
 	if q.find != nil {
-		return t.ed.View() + "\n" + q.findBar()
+		return q.findOver(t.ed.View())
 	}
 	return t.ed.View()
 }
@@ -552,8 +573,8 @@ func (q *QueryPane) Footer(focused bool) string {
 	if t == nil || !focused {
 		return ""
 	}
-	if q.find != nil {
-		return hints("⏎ ↓", "next", "↑", "previous", "esc", "close")
+	if q.inFindBox() {
+		return q.find.findHints()
 	}
 	line, col := t.ed.CursorPosition()
 	run := "run"
