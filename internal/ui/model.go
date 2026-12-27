@@ -539,10 +539,7 @@ func (m Model) View() tea.View {
 	if p, ok := m.modal.(*cellPopup); ok && m.help == nil && m.width >= minWidth && m.height >= minHeight {
 		if x, y, ok := p.cursor(); ok {
 			dx, dy := m.dialogPos(p.View(m.dialogWidth()))
-			c := tea.NewCursor(dx+x, dy+y)
-			c.Shape = tea.CursorBar
-			c.Color = colorAccent
-			v.Cursor = c
+			v.Cursor = textCursor(dx+x, dy+y)
 		}
 	}
 	if m.modal == nil && m.help == nil && m.width >= minWidth && m.height >= minHeight {
@@ -551,10 +548,7 @@ func (m Model) View() tea.View {
 			if !m.split.full {
 				left, _, _ = m.layout()
 			}
-			c := tea.NewCursor(left+1+x, 1+y)
-			c.Shape = tea.CursorBar
-			c.Color = colorAccent
-			v.Cursor = c
+			v.Cursor = textCursor(left+1+x, 1+y)
 		}
 	}
 	return v

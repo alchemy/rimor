@@ -237,3 +237,26 @@ func TestFocusRechecksBackground(t *testing.T) {
 // faintSGR matches an SGR sequence that turns on faint (2), alone or with
 // other attributes, e.g. ESC[2m or ESC[3;2m.
 var faintSGR = regexp.MustCompile("\x1b\\[(?:[0-9;]*;)?2(?:;[0-9;]*)?m")
+
+// The cursor's colour goes to the terminal as RGB, so it is set only when
+// the theme has one: a palette colour would become a fixed dark purple,
+// and no colour black, whatever the terminal's background.
+func TestCursorColor(t *testing.T) {
+	was := current
+	t.Cleanup(func() { applyPalette(was) })
+	for _, c := range []struct {
+		p    palette
+		want color.Color
+	}{
+		{darkPalette, darkPalette.accent},
+		{lightPalette, lightPalette.accent},
+		{terminalPalette, nil},
+		{terminalBackground(terminalPalette, color.Black, true), nil},
+		{noColorPalette, nil},
+	} {
+		applyPalette(c.p)
+		if got := textCursor(0, 0).Color; got != c.want {
+			t.Errorf("%s: cursor colour %v, want %v", c.p.name, got, c.want)
+		}
+	}
+}

@@ -7,6 +7,8 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	tea "charm.land/bubbletea/v2"
+
 	"rimor.dev/internal/config"
 	"rimor.dev/internal/editor"
 	"rimor.dev/internal/paths"
@@ -153,6 +155,23 @@ func applyPalette(p palette) {
 		CurrentLineNumber: p.accent, Selection: p.selection, Placeholder: p.muted, Match: p.cursor,
 		ReverseSelection: p.reverse, FaintMuted: p.faint,
 	}
+}
+
+// textCursor is the terminal's cursor as a bar at a cell. It takes the
+// accent only when that is an exact colour. The terminal is told the
+// cursor's colour as RGB, and a palette colour's RGB here is not the
+// theme's but a fixed one (ANSI magenta is a purple too dark to see on
+// most dark backgrounds, no colour is black); then the terminal keeps its
+// own cursor colour, which its theme picks to be seen.
+func textCursor(x, y int) *tea.Cursor {
+	c := tea.NewCursor(x, y)
+	c.Shape = tea.CursorBar
+	switch colorAccent.(type) {
+	case ansi.BasicColor, lipgloss.NoColor:
+	default:
+		c.Color = colorAccent
+	}
+	return c
 }
 
 // iconStyle colours an icon; grey icons are faint where muted text is.
